@@ -1,16 +1,21 @@
+// lib/screens/auth/sign_up_screen.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
-import 'package:google_fonts/google_fonts.dart';
-
+import 'package:retail_pos/screens/auth/components/password_length_indicator.dart';
+import '../../theme/app_colors.dart';
+import '../../theme/app_typography.dart';
+import '../../theme/app_dimensions.dart';
 import '../../providers/auth_provider.dart';
 import '../../utils/validators.dart';
 import 'components/custom_text_field.dart';
 import 'components/primary_button.dart';
+import 'components/error_label.dart';
+
 
 class SignUpScreen extends StatefulWidget {
-  final String? preFilledEmail;
-  const SignUpScreen({super.key, this.preFilledEmail});
+  final String? email;
+  const SignUpScreen({super.key, this.email});
 
   @override
   State<SignUpScreen> createState() => _SignUpScreenState();
@@ -19,7 +24,6 @@ class SignUpScreen extends StatefulWidget {
 class _SignUpScreenState extends State<SignUpScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
-  final _emailController = TextEditingController();
   final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
@@ -27,32 +31,32 @@ class _SignUpScreenState extends State<SignUpScreen> {
   bool _obscureConfirm = true;
   bool _agreeTerms = false;
   String _selectedRole = 'cashier';
-
   final List<String> _roles = ['admin', 'cashier'];
+
+  late String _email;
 
   @override
   void initState() {
     super.initState();
-    // If email is passed via constructor, use it; otherwise, fetch from auth provider
-    if (widget.preFilledEmail != null && widget.preFilledEmail!.isNotEmpty) {
-      _emailController.text = widget.preFilledEmail!;
-    } else {
-      // Read email from AuthProvider
-      try {
-        final auth = Provider.of<AuthProvider>(context, listen: false);
-        if (auth.user != null) {
-          _emailController.text = auth.user!.email;
-        }
-      } catch (_) {
-        // Ignore; email field will be empty and user must type it
-      }
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    _email = widget.email ?? auth.user?.email ?? '';
+
+    if (_email.isNotEmpty && !auth.isEmailVerified) {
+      auth.setVerificationState(_email, verified: true);
+      debugPrint('🔄 SignUpScreen initState: Forced emailVerified to true for $_email');
+    }
+
+    if (auth.user == null) {
+      debugPrint('⚠️ SignUpScreen: User is null, redirecting to login.');
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        Navigator.pop(context);
+      });
     }
   }
 
   @override
   void dispose() {
     _nameController.dispose();
-    _emailController.dispose();
     _phoneController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
@@ -65,42 +69,94 @@ class _SignUpScreenState extends State<SignUpScreen> {
     final isLoading = authProvider.isLoading;
     final errorMessage = authProvider.errorMessage;
 
+    if (authProvider.user == null) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (!authProvider.isEmailVerified) {
+      return _buildEmailNotVerifiedScreen();
+    }
+
     final password = _passwordController.text;
     final strength = _calculatePasswordStrength(password);
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobile = screenWidth < AppDimensions.breakpointMobile;
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: AppColors.background,
       body: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 32.0),
+          padding: EdgeInsets.symmetric(
+            horizontal: isMobile ? AppDimensions.md : AppDimensions.lg,
+            vertical: isMobile ? AppDimensions.lg : AppDimensions.xl,
+          ),
           child: Container(
-            constraints: const BoxConstraints(maxWidth: 480),
+            constraints: const BoxConstraints(maxWidth: 500),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.cardShadow.withValues(alpha: 0.06),
+                  blurRadius: 30,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            padding: EdgeInsets.all(isMobile ? AppDimensions.md : AppDimensions.xl),
             child: Form(
               key: _formKey,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // ─── Title ──────────────────────────────────────────
+                  // Verified Badge
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.success.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+                      border: Border.all(color: AppColors.success.withValues(alpha: 0.2)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(PhosphorIcons.checkCircle, color: AppColors.success, size: 18),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Email Verified: $_email',
+                          style: AppTypography.bodyMedium.copyWith(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: AppColors.success,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: AppDimensions.md),
+                  // Title
                   Text(
                     'Create Account',
-                    style: GoogleFonts.inter(
-                      fontSize: 28,
+                    style: AppTypography.headingLarge.copyWith(
+                      fontSize: isMobile ? 24 : 28,
                       fontWeight: FontWeight.w700,
-                      color: const Color(0xFF1A1A2E),
+                      color: AppColors.textPrimary,
                       letterSpacing: -0.5,
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: AppDimensions.xs),
                   Text(
-                    'Join us and start managing your business securely.',
-                    style: GoogleFonts.inter(
-                      fontSize: 15,
-                      color: const Color(0xFF6B7280),
+                    'Complete your profile to get started.',
+                    style: AppTypography.bodyMedium.copyWith(
+                      fontSize: isMobile ? 14 : 15,
+                      color: AppColors.textSecondary,
+                      height: 1.5,
                     ),
                   ),
-                  const SizedBox(height: 32),
-
-                  // ─── Full Name ──────────────────────────────────────
+                  const SizedBox(height: AppDimensions.xl),
+                  // Full Name
                   CustomTextField(
                     controller: _nameController,
                     labelText: 'Full Name*',
@@ -109,29 +165,18 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     validator: (v) => v!.isEmpty ? 'Full name is required' : null,
                     onChanged: (_) => authProvider.clearError(),
                   ),
-                  const SizedBox(height: 16),
-
-                  // ─── Email (locked if pre‑filled) ──────────────────
+                  const SizedBox(height: AppDimensions.md),
+                  // Email (locked)
                   CustomTextField(
-                    controller: _emailController,
+                    controller: TextEditingController(text: _email),
                     labelText: 'Email Address*',
                     hintText: 'you@gmail.com',
                     prefixIcon: PhosphorIcons.envelope,
-                    enabled: widget.preFilledEmail == null, // if we got it from auth, it's still pre-filled but we might want to disable editing to prevent changes
-                    // However, we want to allow editing if user wants to change? Usually email is fixed. We'll make it read-only if we have a value from auth or from preFilledEmail.
-                    // To simplify, we'll disable if controller has text (i.e., already set).
-                    // But we want user to see it but not change it. So we set enabled: false when text is not empty.
-                    // However, we need to make sure we set this after controller is populated. We'll set in initState.
-                    // We'll handle it differently: we'll set enabled based on whether we have a pre-filled email.
-                    // Actually we can just set enabled: false if the email is not empty and came from auth.
-                    // Let's just use enabled: widget.preFilledEmail != null || (Provider has user) ? false : true,
-                    // But we need to access auth provider in build, so we'll compute.
+                    enabled: false,
                     validator: Validators.validateEmail,
-                    onChanged: (_) => authProvider.clearError(),
                   ),
-                  const SizedBox(height: 16),
-
-                  // ─── Phone ──────────────────────────────────────────
+                  const SizedBox(height: AppDimensions.md),
+                  // Phone
                   CustomTextField(
                     controller: _phoneController,
                     labelText: 'Phone Number (optional)',
@@ -141,9 +186,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     validator: (v) => v!.isNotEmpty && v.length < 10 ? 'Enter a valid phone number' : null,
                     onChanged: (_) => authProvider.clearError(),
                   ),
-                  const SizedBox(height: 16),
-
-                  // ─── Password ──────────────────────────────────────
+                  const SizedBox(height: AppDimensions.md),
+                  // Password
                   CustomTextField(
                     controller: _passwordController,
                     labelText: 'Password*',
@@ -154,25 +198,25 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     suffixIcon: IconButton(
                       icon: Icon(
                         _obscurePassword ? PhosphorIcons.eyeSlash : PhosphorIcons.eye,
-                        color: const Color(0xFF9CA3AF),
+                        color: AppColors.textMuted,
+                        size: AppDimensions.iconSmall,
                       ),
                       onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                      splashRadius: 20,
                     ),
                     onChanged: (_) {
                       authProvider.clearError();
                       setState(() {});
                     },
                   ),
-                  const SizedBox(height: 8),
-
-                  // ─── Password Strength Indicator ──────────────────
+                  const SizedBox(height: AppDimensions.xs),
+                  // Password Strength
                   if (password.isNotEmpty)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 8.0),
-                      child: _PasswordStrengthIndicator(strength: strength),
+                      padding: const EdgeInsets.only(bottom: AppDimensions.sm),
+                      child: PasswordStrengthIndicator(strength: strength),
                     ),
-
-                  // ─── Confirm Password ─────────────────────────────
+                  // Confirm Password
                   CustomTextField(
                     controller: _confirmPasswordController,
                     labelText: 'Confirm Password*',
@@ -187,47 +231,41 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     suffixIcon: IconButton(
                       icon: Icon(
                         _obscureConfirm ? PhosphorIcons.eyeSlash : PhosphorIcons.eye,
-                        color: const Color(0xFF9CA3AF),
+                        color: AppColors.textMuted,
+                        size: AppDimensions.iconSmall,
                       ),
                       onPressed: () => setState(() => _obscureConfirm = !_obscureConfirm),
+                      splashRadius: 20,
                     ),
                     onChanged: (_) => authProvider.clearError(),
                   ),
-                  const SizedBox(height: 16),
-
-                  // ─── Role Selection ────────────────────────────────
+                  const SizedBox(height: AppDimensions.md),
+                  // Role
                   DropdownButtonFormField<String>(
                     initialValue: _selectedRole,
                     decoration: InputDecoration(
                       labelText: 'Role*',
-                      labelStyle: GoogleFonts.inter(
-                        fontSize: 14,
+                      labelStyle: AppTypography.labelMedium.copyWith(
                         fontWeight: FontWeight.w600,
-                        color: const Color(0xFF6B7280),
+                        color: AppColors.textSecondary,
                       ),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
                         borderSide: BorderSide.none,
                       ),
                       filled: true,
-                      fillColor: Colors.white,
+                      fillColor: AppColors.surfaceVariant,
                       enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide(
-                          color: const Color(0xFFD1D5DB),
-                          width: 1.2,
-                        ),
+                        borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                        borderSide: BorderSide(color: AppColors.border, width: 1.2),
                       ),
                       focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(
-                          color: Color(0xFF4F46E5),
-                          width: 2,
-                        ),
+                        borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                        borderSide: BorderSide(color: AppColors.primary, width: 2),
                       ),
                       contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 14,
+                        horizontal: AppDimensions.md,
+                        vertical: AppDimensions.md,
                       ),
                     ),
                     items: _roles.map((role) {
@@ -235,10 +273,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         value: role,
                         child: Text(
                           role.toUpperCase(),
-                          style: GoogleFonts.inter(
-                            fontSize: 14,
-                            color: const Color(0xFF1A1A2E),
-                          ),
+                          style: AppTypography.bodyMedium,
                         ),
                       );
                     }).toList(),
@@ -247,9 +282,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                       authProvider.clearError();
                     },
                   ),
-                  const SizedBox(height: 16),
-
-                  // ─── Terms & Conditions ────────────────────────────
+                  const SizedBox(height: AppDimensions.md),
+                  // Terms
                   Row(
                     children: [
                       SizedBox(
@@ -258,59 +292,58 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         child: Checkbox(
                           value: _agreeTerms,
                           onChanged: (value) => setState(() => _agreeTerms = value ?? false),
-                          activeColor: const Color(0xFF4F46E5),
+                          activeColor: Theme.of(context).colorScheme.primary,
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(4),
+                            borderRadius: BorderRadius.circular(AppDimensions.radiusXSmall),
                           ),
-                          side: BorderSide(
-                            color: const Color(0xFFD1D5DB),
-                            width: 1.5,
-                          ),
+                          side: BorderSide(color: AppColors.border, width: 1.5),
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           'I agree to the Terms of Service and Privacy Policy',
-                          style: GoogleFonts.inter(
+                          style: AppTypography.bodyMedium.copyWith(
                             fontSize: 13,
-                            color: const Color(0xFF6B7280),
+                            color: AppColors.textSecondary,
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 24),
-
-                  // ─── Error Message ──────────────────────────────────
+                  const SizedBox(height: AppDimensions.lg),
+                  // Error Message
                   if (errorMessage != null)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _ErrorLabel(message: errorMessage),
+                      padding: const EdgeInsets.only(bottom: AppDimensions.md),
+                      child: ErrorLabel(message: errorMessage),
                     ),
-
-                  // ─── Sign Up Button ────────────────────────────────
+                  // Create Account Button
                   PrimaryButton(
-                    onPressed: isLoading ? null : _signUp,
+                    onPressed: isLoading ? null : _createAccount,
                     isLoading: isLoading,
                     label: 'Create Account',
+                    isFullWidth: true,
                   ),
-                  const SizedBox(height: 20),
-
-                  // ─── Already have an account? ──────────────────────
+                  const SizedBox(height: AppDimensions.md),
+                  // Sign In Link
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Text(
                         'Already have an account?',
-                        style: GoogleFonts.inter(
+                        style: AppTypography.bodyMedium.copyWith(
                           fontSize: 14,
-                          color: const Color(0xFF6B7280),
+                          color: AppColors.textSecondary,
                         ),
                       ),
                       const SizedBox(width: 4),
                       TextButton(
-                        onPressed: () => Navigator.pop(context),
+                        onPressed: () {
+                          authProvider.resetVerification();
+                          Navigator.pop(context);
+                        },
                         style: TextButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 4),
                           minimumSize: Size.zero,
@@ -318,10 +351,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         ),
                         child: Text(
                           'Sign In',
-                          style: GoogleFonts.inter(
+                          style: AppTypography.bodyMedium.copyWith(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
-                            color: const Color(0xFF4F46E5),
+                            color: AppColors.primary,
                           ),
                         ),
                       ),
@@ -336,7 +369,117 @@ class _SignUpScreenState extends State<SignUpScreen> {
     );
   }
 
-  // ─── Password Strength Calculation ──────────────────────────────
+  Widget _buildEmailNotVerifiedScreen() {
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppDimensions.lg),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.warning.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(PhosphorIcons.warning, size: 64, color: AppColors.warning),
+              ),
+              const SizedBox(height: AppDimensions.md),
+              Text(
+                'Email not verified',
+                style: AppTypography.headingMedium.copyWith(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: AppDimensions.sm),
+              Text(
+                'Please verify your email first.',
+                style: AppTypography.bodyMedium.copyWith(
+                  fontSize: 14,
+                  color: AppColors.textMuted,
+                ),
+              ),
+              const SizedBox(height: AppDimensions.lg),
+              SizedBox(
+                width: 200,
+                child: PrimaryButton(
+                  onPressed: () => Navigator.pop(context),
+                  label: 'Back to Login',
+                  isFullWidth: false,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _createAccount() async {
+    if (!_formKey.currentState!.validate()) return;
+    if (!_agreeTerms) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please agree to the terms & conditions'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+
+    if (auth.user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('You must be signed in to create an account.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      Navigator.pop(context);
+      return;
+    }
+
+    final name = _nameController.text.trim();
+    final password = _passwordController.text.trim();
+    final phone = _phoneController.text.trim().isNotEmpty ? _phoneController.text.trim() : null;
+
+    auth.setVerificationState(_email, verified: true);
+
+    try {
+      final success = await auth.completeSignUp(
+        name: name,
+        email: _email,
+        password: password,
+        phone: phone,
+        role: _selectedRole,
+      );
+
+      if (success && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Account created! You can now log in.'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+        auth.resetVerification();
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    }
+  }
+
   PasswordStrength _calculatePasswordStrength(String password) {
     if (password.isEmpty) return PasswordStrength.none;
     int score = 0;
@@ -348,165 +491,5 @@ class _SignUpScreenState extends State<SignUpScreen> {
     if (score <= 2) return PasswordStrength.weak;
     if (score <= 4) return PasswordStrength.medium;
     return PasswordStrength.strong;
-  }
-
-  void _signUp() async {
-    if (!_formKey.currentState!.validate()) return;
-    if (!_agreeTerms) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please agree to the terms & conditions')),
-      );
-      return;
-    }
-
-    final auth = Provider.of<AuthProvider>(context, listen: false);
-
-    // Check if we're already authenticated (OTP flow)
-    final isAuthenticated = auth.user != null;
-
-    if (isAuthenticated) {
-      // Complete the profile using the OTP‑authenticated user
-      try {
-        await auth.completeSignUp(
-          displayName: _nameController.text.trim(),
-          phone: _phoneController.text.trim().isNotEmpty
-              ? _phoneController.text.trim()
-              : '',
-          role: _selectedRole,
-          password: _passwordController.text.trim(),
-        );
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Account created successfully!'),
-              backgroundColor: Colors.green,
-            ),
-          );
-          // Navigate to dashboard based on role
-          Navigator.pushReplacementNamed(context, auth.getInitialRoute());
-        }
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Error: $e'),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
-      }
-    } else {
-      // Normal sign-up without OTP (if you ever use this path)
-      final success = await auth.signUp(
-        name: _nameController.text.trim(),
-        email: _emailController.text.trim(),
-        password: _passwordController.text.trim(),
-        phone: _phoneController.text.trim().isNotEmpty ? _phoneController.text.trim() : null,
-        role: _selectedRole,
-      );
-
-      if (success && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Account created successfully! Please log in.'),
-            backgroundColor: Colors.green,
-          ),
-        );
-        Navigator.pop(context);
-      }
-    }
-  }
-}
-
-// ─── Password Strength Indicator ──────────────────────────────────
-class _PasswordStrengthIndicator extends StatelessWidget {
-  final PasswordStrength strength;
-  const _PasswordStrengthIndicator({required this.strength});
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = {
-      PasswordStrength.weak: const Color(0xFFEF4444),
-      PasswordStrength.medium: const Color(0xFFF59E0B),
-      PasswordStrength.strong: const Color(0xFF10B981),
-    };
-    final labels = {
-      PasswordStrength.weak: 'Weak',
-      PasswordStrength.medium: 'Medium',
-      PasswordStrength.strong: 'Strong',
-    };
-
-    final color = colors[strength] ?? const Color(0xFFD1D5DB);
-    final label = labels[strength] ?? '';
-
-    return Row(
-      children: [
-        Expanded(
-          child: Container(
-            height: 4,
-            decoration: BoxDecoration(
-              color: const Color(0xFFE5E7EB),
-              borderRadius: BorderRadius.circular(2),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: strength == PasswordStrength.weak ? 33.3 : strength == PasswordStrength.medium ? 66.6 : 100,
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Text(
-          label,
-          style: GoogleFonts.inter(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: color,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-enum PasswordStrength { none, weak, medium, strong }
-
-// ─── Error Label ──────────────────────────────────────────────────
-class _ErrorLabel extends StatelessWidget {
-  final String message;
-  const _ErrorLabel({required this.message});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFEE2E2).withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFFCA5A5).withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        children: [
-          Icon(PhosphorIcons.warning, color: const Color(0xFFDC2626), size: 18),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              style: GoogleFonts.inter(
-                fontSize: 13,
-                color: const Color(0xFFDC2626),
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }

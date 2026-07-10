@@ -29,14 +29,20 @@ class _CashierDashboardState extends State<CashierDashboard> {
   final TextEditingController _searchController = TextEditingController();
   String _stockFilter = 'All';
   String? _selectedCategory;
+  bool _isInitialized = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      Provider.of<ProductProvider>(context, listen: false).loadProducts();
-      Provider.of<CategoryProvider>(context, listen: false).loadCategories();
-    });
+    if (!_isInitialized) {
+      _isInitialized = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        Provider.of<ProductProvider>(context, listen: false)
+            .loadProducts(forceRefresh: false);
+        Provider.of<CategoryProvider>(context, listen: false)
+            .loadCategories(forceRefresh: false);
+      });
+    }
   }
 
   @override
@@ -45,17 +51,17 @@ class _CashierDashboardState extends State<CashierDashboard> {
     super.dispose();
   }
 
-  // ─── Compact Snackbar ─────────────────────────────────────────────
+  // ─── Compact Snackbar (small, top of screen) ─────────────────────
   void _showCompactSnackbar(BuildContext context, String message, {bool isError = false}) {
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Center(
           child: Container(
-            width: 220,
+            width: 150, // smaller width
             padding: const EdgeInsets.symmetric(
-              horizontal: AppDimensions.md,
-              vertical: AppDimensions.sm,
+              horizontal: AppDimensions.sm, // reduced from md
+              vertical: AppDimensions.xs,   // reduced from sm
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -63,18 +69,18 @@ class _CashierDashboardState extends State<CashierDashboard> {
                 Icon(
                   isError ? PhosphorIcons.warning : PhosphorIcons.checkCircle,
                   color: Colors.white,
-                  size: AppDimensions.iconSmall,
+                  size: 14, // smaller icon
                 ),
-                const SizedBox(width: AppDimensions.sm),
+                const SizedBox(width: 4),
                 Flexible(
                   child: Text(
                     message,
                     style: AppTypography.bodyMedium.copyWith(
-                      fontSize: 13,
+                      fontSize: 11, // smaller text
                       fontWeight: FontWeight.w500,
                       color: Colors.white,
                     ),
-                    maxLines: 2,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -83,13 +89,13 @@ class _CashierDashboardState extends State<CashierDashboard> {
           ),
         ),
         behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.only(bottom: 80, left: 16, right: 16),
+        margin: const EdgeInsets.only(top: 80, left: 16, right: 16), // top of screen
         padding: EdgeInsets.zero,
         backgroundColor: isError ? AppColors.error.withValues(alpha: 0.9) : AppColors.primary.withValues(alpha: 0.9),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
         ),
-        duration: const Duration(milliseconds: 1200),
+        duration: const Duration(milliseconds: 900),
         elevation: 0,
       ),
     );
@@ -128,21 +134,21 @@ class _CashierDashboardState extends State<CashierDashboard> {
     final isTablet = screenWidth >= 700 && screenWidth < 1100;
     final isDesktop = screenWidth >= 1100;
 
-    // Responsive grid settings – fixed to prevent shifting
-    int crossAxisCount = 2;
-    double childAspectRatio = 0.82;
-    double crossAxisSpacing = AppDimensions.sm;
-    double mainAxisSpacing = AppDimensions.sm;
+    // ─── Responsive grid settings (more compact) ──────────────────
+    int crossAxisCount;
+    double childAspectRatio;
+    double crossAxisSpacing = AppDimensions.xs;
+    double mainAxisSpacing = AppDimensions.xs;
 
     if (isDesktop) {
-      crossAxisCount = 4;
-      childAspectRatio = 0.72;
+      crossAxisCount = 5;       // was 4 → more columns
+      childAspectRatio = 0.68;  // was 0.78 → shorter cards
     } else if (isTablet) {
-      crossAxisCount = 3;
-      childAspectRatio = 0.78;
+      crossAxisCount = 4;       // was 3
+      childAspectRatio = 0.72;  // was 0.82
     } else {
-      crossAxisCount = 2;
-      childAspectRatio = 0.82;
+      crossAxisCount = 3;       // was 2
+      childAspectRatio = 0.75;  // was 0.85
     }
 
     final categories = categoryProvider.categories.map((c) => c.name).toList();
@@ -150,42 +156,7 @@ class _CashierDashboardState extends State<CashierDashboard> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: Text(
-          'Cashier',
-          style: AppTypography.headingSmall.copyWith(
-            fontSize: isMobile ? 18 : 20,
-            fontWeight: FontWeight.w600,
-            color: AppColors.textPrimary,
-            letterSpacing: -0.3,
-          ),
-        ),
-        actions: [
-          IconButton(
-            icon: Icon(
-              PhosphorIcons.arrowsClockwise,
-              size: isMobile ? 20 : 24,
-              color: AppColors.textSecondary,
-            ),
-            onPressed: () {
-              Provider.of<ProductProvider>(context, listen: false).loadProducts();
-              _showCompactSnackbar(context, 'Products refreshed');
-            },
-            tooltip: 'Refresh products',
-          ),
-          IconButton(
-            icon: Icon(
-              PhosphorIcons.signOut,
-              size: isMobile ? 20 : 24,
-              color: AppColors.textSecondary,
-            ),
-            onPressed: () => authProvider.logout(),
-          ),
-        ],
-        backgroundColor: AppColors.surface,
-        elevation: 0,
-        foregroundColor: AppColors.textPrimary,
-      ),
+      appBar: _buildAppBar(isMobile, authProvider),
       body: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -193,63 +164,17 @@ class _CashierDashboardState extends State<CashierDashboard> {
           Expanded(
             flex: isDesktop ? 2 : 1,
             child: Padding(
-              padding: EdgeInsets.all(isMobile ? AppDimensions.md : AppDimensions.lg),
+              padding: EdgeInsets.all(isMobile ? AppDimensions.sm : AppDimensions.md),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // ─── Search & Filter Bar ────────────────────────────
                   _buildSearchAndFilters(isMobile),
-                  const SizedBox(height: AppDimensions.sm),
-
-                  // ─── Quick Filters (Stock) ──────────────────────────
+                  const SizedBox(height: AppDimensions.xs),
                   _buildQuickFilters(isMobile),
-                  const SizedBox(height: AppDimensions.sm),
-
-                  // ─── Category Filter Chips ──────────────────────────
+                  const SizedBox(height: AppDimensions.xs),
                   _buildCategoryFilters(allCategories, isMobile),
-                  const SizedBox(height: AppDimensions.sm),
-
-                  // ─── Active filters indicator & Clear All ──────────
-                  if (_hasActiveFilters)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: AppDimensions.sm),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            '$_activeFilterCount filter${_activeFilterCount > 1 ? 's' : ''} active',
-                            style: AppTypography.caption.copyWith(
-                              fontSize: isMobile ? 11 : 12,
-                              color: AppColors.primary,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          TextButton.icon(
-                            onPressed: _clearAllFilters,
-                            icon: Icon(
-                              PhosphorIcons.xCircle,
-                              size: isMobile ? 14 : 16,
-                              color: AppColors.error,
-                            ),
-                            label: Text(
-                              'Clear All',
-                              style: AppTypography.labelMedium.copyWith(
-                                fontSize: isMobile ? 11 : 12,
-                                color: AppColors.error,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                  // ─── Product Grid ──────────────────────────────────
+                  const SizedBox(height: AppDimensions.xs),
+                  _buildActiveFiltersIndicator(isMobile),
                   Expanded(
                     child: Consumer3<ProductProvider, CartProvider, CategoryProvider>(
                       builder: (context, productProvider, cartProvider, categoryProvider, child) {
@@ -267,18 +192,34 @@ class _CashierDashboardState extends State<CashierDashboard> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Padding(
-                              padding: const EdgeInsets.only(bottom: AppDimensions.sm),
-                              child: Text(
-                                '${products.length} product${products.length > 1 ? 's' : ''}',
-                                style: AppTypography.caption.copyWith(
-                                  color: AppColors.textMuted,
-                                  fontSize: isMobile ? 11 : 12,
-                                ),
+                              padding: const EdgeInsets.only(bottom: AppDimensions.xs),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    '${products.length} product${products.length > 1 ? 's' : ''}',
+                                    style: AppTypography.caption.copyWith(
+                                      color: AppColors.textMuted,
+                                      fontSize: isMobile ? 10 : 11,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  if (!isMobile)
+                                    Text(
+                                      '${cartProvider.itemCount} in cart',
+                                      style: AppTypography.caption.copyWith(
+                                        color: AppColors.primary,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                             Expanded(
                               child: GridView.builder(
-                                key: PageStorageKey('product_grid'),
+                                key: const PageStorageKey('product_grid'),
+                                padding: const EdgeInsets.only(bottom: 4),
                                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                                   crossAxisCount: crossAxisCount,
                                   crossAxisSpacing: crossAxisSpacing,
@@ -288,7 +229,6 @@ class _CashierDashboardState extends State<CashierDashboard> {
                                 itemCount: products.length,
                                 itemBuilder: (context, index) {
                                   final product = products[index];
-                                  // Compute reserved quantity for this product (across all variants)
                                   int reserved = 0;
                                   for (final item in cartProvider.items) {
                                     if (item.product.id == product.id) {
@@ -312,7 +252,6 @@ class _CashierDashboardState extends State<CashierDashboard> {
               ),
             ),
           ),
-
           // ─── Cart Panel ──────────────────────────────────────────
           if (isDesktop) const CartPanel() else Container(),
         ],
@@ -340,6 +279,7 @@ class _CashierDashboardState extends State<CashierDashboard> {
                         );
                       },
                       backgroundColor: AppColors.primary,
+                      elevation: AppDimensions.elevationLow,
                       child: Icon(PhosphorIcons.shoppingCart, color: Colors.white, size: isMobile ? 24 : 28),
                     ),
                     if (itemCount > 0)
@@ -373,14 +313,54 @@ class _CashierDashboardState extends State<CashierDashboard> {
     );
   }
 
-  // ─── Widgets ──────────────────────────────────────────────────────
+  // ─── App Bar ──────────────────────────────────────────────────────
+  PreferredSizeWidget _buildAppBar(bool isMobile, AuthProvider authProvider) {
+    return AppBar(
+      backgroundColor: AppColors.surface,
+      elevation: 0,
+      title: Text(
+        'Cashier',
+        style: AppTypography.headingSmall.copyWith(
+          fontSize: isMobile ? 16 : 20,
+          fontWeight: FontWeight.w600,
+          color: AppColors.textPrimary,
+          letterSpacing: -0.3,
+        ),
+      ),
+      actions: [
+        IconButton(
+          icon: Icon(
+            PhosphorIcons.arrowsClockwise,
+            size: isMobile ? 18 : 22,
+            color: AppColors.textSecondary,
+          ),
+          onPressed: () {
+            Provider.of<ProductProvider>(context, listen: false)
+                .loadProducts(forceRefresh: true);
+            _showCompactSnackbar(context, 'Products refreshed');
+          },
+          tooltip: 'Refresh products',
+        ),
+        IconButton(
+          icon: Icon(
+            PhosphorIcons.signOut,
+            size: isMobile ? 18 : 22,
+            color: AppColors.textSecondary,
+          ),
+          onPressed: () => authProvider.logout(),
+          tooltip: 'Logout',
+        ),
+      ],
+    );
+  }
 
+  // ─── Search Bar ──────────────────────────────────────────────────
   Widget _buildSearchAndFilters(bool isMobile) {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-        border: Border.all(color: AppColors.border, width: 1),
+        border: Border.all(color: AppColors.border.withValues(alpha: 0.3), width: 1),
         boxShadow: [
           BoxShadow(
             color: AppColors.cardShadow.withValues(alpha: 0.04),
@@ -419,7 +399,8 @@ class _CashierDashboardState extends State<CashierDashboard> {
             vertical: isMobile ? AppDimensions.sm : AppDimensions.md,
           ),
           hintStyle: AppTypography.bodyMedium.copyWith(
-            fontSize: isMobile ? 13 : 14,
+            fontSize: isMobile ? 12 : 14,
+            color: AppColors.textMuted,
           ),
         ),
         onChanged: (value) {
@@ -430,6 +411,7 @@ class _CashierDashboardState extends State<CashierDashboard> {
     );
   }
 
+  // ─── Quick Filters ──────────────────────────────────────────────
   Widget _buildQuickFilters(bool isMobile) {
     final filters = ['All', 'Low Stock', 'Out of Stock'];
     return Wrap(
@@ -441,8 +423,9 @@ class _CashierDashboardState extends State<CashierDashboard> {
           label: Text(
             label,
             style: AppTypography.labelMedium.copyWith(
-              fontSize: isMobile ? 11 : 13,
+              fontSize: isMobile ? 10 : 12,
               color: isSelected ? Colors.white : AppColors.textSecondary,
+              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
             ),
           ),
           selected: isSelected,
@@ -455,17 +438,20 @@ class _CashierDashboardState extends State<CashierDashboard> {
           selectedColor: AppColors.primary,
           padding: EdgeInsets.symmetric(
             horizontal: isMobile ? AppDimensions.xs : AppDimensions.sm,
-            vertical: 2,
+            vertical: 1,
           ),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
             side: BorderSide(color: isSelected ? Colors.transparent : AppColors.border),
           ),
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         );
       }).toList(),
     );
   }
 
+  // ─── Category Filters ─────────────────────────────────────────────
   Widget _buildCategoryFilters(List<String> categories, bool isMobile) {
     if (categories.length <= 1) return const SizedBox.shrink();
 
@@ -480,8 +466,9 @@ class _CashierDashboardState extends State<CashierDashboard> {
               label: Text(
                 category,
                 style: AppTypography.labelMedium.copyWith(
-                  fontSize: isMobile ? 11 : 13,
+                  fontSize: isMobile ? 10 : 12,
                   color: isSelected ? Colors.white : AppColors.textSecondary,
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
                 ),
               ),
               selected: isSelected,
@@ -496,12 +483,14 @@ class _CashierDashboardState extends State<CashierDashboard> {
               selectedColor: AppColors.primary,
               padding: EdgeInsets.symmetric(
                 horizontal: isMobile ? AppDimensions.xs : AppDimensions.sm,
-                vertical: 2,
+                vertical: 1,
               ),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
                 side: BorderSide(color: isSelected ? Colors.transparent : AppColors.border),
               ),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
           );
         }).toList(),
@@ -509,22 +498,82 @@ class _CashierDashboardState extends State<CashierDashboard> {
     );
   }
 
+  // ─── Active Filters Indicator ────────────────────────────────────
+  Widget _buildActiveFiltersIndicator(bool isMobile) {
+    if (!_hasActiveFilters) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppDimensions.xs),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            '$_activeFilterCount filter${_activeFilterCount > 1 ? 's' : ''} active',
+            style: AppTypography.caption.copyWith(
+              fontSize: isMobile ? 10 : 11,
+              color: AppColors.primary,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          TextButton.icon(
+            onPressed: _clearAllFilters,
+            icon: Icon(
+              PhosphorIcons.xCircle,
+              size: isMobile ? 12 : 14,
+              color: AppColors.error,
+            ),
+            label: Text(
+              'Clear All',
+              style: AppTypography.labelMedium.copyWith(
+                fontSize: isMobile ? 10 : 11,
+                color: AppColors.error,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Empty State ──────────────────────────────────────────────────
   Widget _buildEmptyState(bool isMobile) {
+    final double iconSize = isMobile ? 60.0 : 80.0;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            PhosphorIcons.package,
-            size: isMobile ? 60 : 80,
-            color: AppColors.textMuted.withValues(alpha: 0.3),
+          Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              gradient: AppColors.primaryGradient,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.primary.withValues(alpha: 0.2),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Icon(
+              PhosphorIcons.package,
+              size: iconSize,
+              color: Colors.white,
+            ),
           ),
           const SizedBox(height: AppDimensions.md),
           Text(
             'No products available',
-            style: AppTypography.headingSmall.copyWith(
-              fontSize: isMobile ? 14 : 16,
+            style: AppTypography.headingMedium.copyWith(
+              fontSize: isMobile ? 16 : 18,
               color: AppColors.textSecondary,
+              fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(height: AppDimensions.sm),
@@ -541,21 +590,17 @@ class _CashierDashboardState extends State<CashierDashboard> {
   }
 
   // ─── Filter Logic ─────────────────────────────────────────────────
-
   List<Product> _applyFilters(List<Product> products) {
     var filtered = products;
 
-    // Stock filter
     if (_stockFilter == 'Low Stock') {
       filtered = filtered.where((p) => p.isLowStock && !p.isArchived).toList();
     } else if (_stockFilter == 'Out of Stock') {
-      // For variant products, check if totalStock <= 0
       filtered = filtered.where((p) => p.totalStock <= 0 && !p.isArchived).toList();
     } else {
       filtered = filtered.where((p) => !p.isArchived).toList();
     }
 
-    // Category filter
     if (_selectedCategory != null && _selectedCategory != 'All') {
       filtered = filtered.where((p) => p.category == _selectedCategory).toList();
     }

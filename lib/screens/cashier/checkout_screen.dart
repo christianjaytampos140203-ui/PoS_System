@@ -1,3 +1,4 @@
+// lib/screens/cashier/checkout_screen.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
@@ -9,6 +10,7 @@ import '../../theme/app_dimensions.dart';
 
 // Providers & Models
 import '../../providers/cart_provider.dart';
+import '../../providers/product_provider.dart';
 import 'widgets/receipt_dialog.dart';
 
 class CheckoutScreen extends StatefulWidget {
@@ -68,43 +70,107 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
     final screenWidth = MediaQuery.of(context).size.width;
     final isMobile = screenWidth < 900;
-    final padding = isMobile ? AppDimensions.md : AppDimensions.lg;
     final bool isCartEmpty = items.isEmpty;
+    final bool isShortage = _change < 0;
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: Text(
-          'Checkout',
-          style: AppTypography.headingSmall.copyWith(
-            fontSize: isMobile ? 18 : 20,
-            fontWeight: FontWeight.w600,
-            color: AppColors.textPrimary,
-          ),
-        ),
-        backgroundColor: AppColors.surface,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(PhosphorIcons.x, color: AppColors.textSecondary),
-          onPressed: _isProcessing ? null : () => Navigator.pop(context),
-        ),
-        actions: [
-          TextButton(
-            onPressed: _isProcessing ? null : () => cartProvider.clearCart(),
-            style: TextButton.styleFrom(foregroundColor: AppColors.error),
-            child: Text(
-              'Clear Cart',
-              style: AppTypography.bodyMedium.copyWith(
-                color: AppColors.error,
-                fontSize: isMobile ? 13 : 14,
-              ),
+    return WillPopScope(
+      onWillPop: () async => !_isProcessing,
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        appBar: AppBar(
+          title: Text(
+            'Checkout',
+            style: AppTypography.headingSmall.copyWith(
+              fontSize: isMobile ? 18 : 20,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textPrimary,
             ),
           ),
-        ],
+          backgroundColor: AppColors.surface,
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(PhosphorIcons.x, color: AppColors.textSecondary),
+            onPressed: _isProcessing ? null : () => Navigator.pop(context),
+          ),
+          actions: [
+            TextButton(
+              onPressed: _isProcessing ? null : () => cartProvider.clearCart(),
+              style: TextButton.styleFrom(foregroundColor: AppColors.error),
+              child: Text(
+                'Clear Cart',
+                style: AppTypography.bodyMedium.copyWith(
+                  color: AppColors.error,
+                  fontSize: isMobile ? 13 : 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+        body: Stack(
+          children: [
+            // ─── Main Layout ──────────────────────────────────────────
+            isMobile
+                ? _buildMobileLayout(
+                    items, subtotal, discount, tax, total, cartProvider, isCartEmpty, isShortage)
+                : _buildDesktopLayout(
+                    items, subtotal, discount, tax, total, cartProvider, isCartEmpty, isShortage),
+            // ─── Processing Overlay ──────────────────────────────────
+            if (_isProcessing) _buildProcessingOverlay(),
+          ],
+        ),
       ),
-      body: isMobile
-          ? _buildMobileLayout(items, subtotal, discount, tax, total, cartProvider, isCartEmpty)
-          : _buildDesktopLayout(items, subtotal, discount, tax, total, cartProvider, isCartEmpty),
+    );
+  }
+
+  // ─── Processing Overlay ──────────────────────────────────────────────
+  Widget _buildProcessingOverlay() {
+    return Container(
+      color: AppColors.cardShadow.withValues(alpha: 0.5),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.all(AppDimensions.xl),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.cardShadow.withValues(alpha: 0.1),
+                blurRadius: 20,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(
+                width: 48,
+                height: 48,
+                child: CircularProgressIndicator(
+                  strokeWidth: 4,
+                  color: AppColors.primary,
+                ),
+              ),
+              const SizedBox(height: AppDimensions.md),
+              Text(
+                'Processing your order…',
+                style: AppTypography.headingMedium.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: AppDimensions.xs),
+              Text(
+                'Please wait while we complete your transaction.',
+                style: AppTypography.bodyMedium.copyWith(
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -117,6 +183,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     double total,
     CartProvider cartProvider,
     bool isCartEmpty,
+    bool isShortage,
   ) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -129,13 +196,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Order Items',
-                  style: AppTypography.headingSmall.copyWith(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+                _buildOrderItemsHeader(items, isMobile: false),
                 const SizedBox(height: AppDimensions.md),
                 Expanded(
                   child: items.isEmpty
@@ -148,7 +209,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           ),
                           itemBuilder: (context, index) {
                             final item = items[index];
-                            return _buildCartItem(item);
+                            return _buildCartItem(item, isDesktop: true);
                           },
                         ),
                 ),
@@ -160,7 +221,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           flex: 1,
           child: Container(
             padding: const EdgeInsets.all(AppDimensions.lg),
-            color: AppColors.borderLight,
+            color: AppColors.borderLight.withValues(alpha: 0.5),
             child: _buildPaymentPanel(
               items,
               subtotal,
@@ -169,6 +230,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               total,
               cartProvider,
               isCartEmpty,
+              isShortage,
+              isMobile: false,
             ),
           ),
         ),
@@ -185,6 +248,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     double total,
     CartProvider cartProvider,
     bool isCartEmpty,
+    bool isShortage,
   ) {
     return SingleChildScrollView(
       child: Column(
@@ -195,13 +259,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Order Items',
-                  style: AppTypography.headingSmall.copyWith(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+                _buildOrderItemsHeader(items, isMobile: true),
                 const SizedBox(height: AppDimensions.md),
                 items.isEmpty
                     ? _buildEmptyCart()
@@ -215,7 +273,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         ),
                         itemBuilder: (context, index) {
                           final item = items[index];
-                          return _buildCartItem(item);
+                          return _buildCartItem(item, isDesktop: false);
                         },
                       ),
               ],
@@ -223,7 +281,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           ),
           Container(
             padding: const EdgeInsets.all(AppDimensions.md),
-            color: AppColors.borderLight,
+            color: AppColors.borderLight.withValues(alpha: 0.5),
             child: _buildPaymentPanel(
               items,
               subtotal,
@@ -232,10 +290,58 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               total,
               cartProvider,
               isCartEmpty,
+              isShortage,
+              isMobile: true,
             ),
           ),
         ],
       ),
+    );
+  }
+
+  // ─── Order Items Header ──────────────────────────────────────────
+  Widget _buildOrderItemsHeader(List<CartItem> items, {required bool isMobile}) {
+    return Row(
+      children: [
+        Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            gradient: AppColors.primaryGradient,
+            borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+          ),
+          child: Icon(
+            PhosphorIcons.list,
+            size: isMobile ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+            color: Colors.white,
+          ),
+        ),
+        const SizedBox(width: AppDimensions.sm),
+        Text(
+          'Order Items',
+          style: AppTypography.headingSmall.copyWith(
+            fontSize: isMobile ? 16 : 18,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const Spacer(),
+        Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppDimensions.sm,
+            vertical: 2,
+          ),
+          decoration: BoxDecoration(
+            color: AppColors.borderLight,
+            borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+          ),
+          child: Text(
+            '${items.length} item${items.length > 1 ? 's' : ''}',
+            style: AppTypography.caption.copyWith(
+              color: AppColors.textSecondary,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -248,11 +354,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     double total,
     CartProvider cartProvider,
     bool isCartEmpty,
-  ) {
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isMobile = screenWidth < 900;
+    bool isShortage, {
+    required bool isMobile,
+  }) {
     final paidAmount = double.tryParse(_amountController.text) ?? 0;
-
     final displayChange = _isProcessing && _cachedChange != null
         ? _cachedChange!
         : _change;
@@ -260,40 +365,90 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Order Summary',
-          style: AppTypography.headingSmall.copyWith(
-            fontSize: isMobile ? 16 : 18,
-            fontWeight: FontWeight.w600,
-          ),
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                gradient: AppColors.primaryGradient,
+                borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+              ),
+              child: Icon(
+                PhosphorIcons.receipt,
+                size: isMobile ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(width: AppDimensions.sm),
+            Text(
+              'Order Summary',
+              style: AppTypography.headingSmall.copyWith(
+                fontSize: isMobile ? 16 : 18,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: AppDimensions.md),
-        _buildSummaryRow('Subtotal', '₱${subtotal.toStringAsFixed(2)}'),
-        if (discount > 0) ...[
-          const SizedBox(height: 2),
-          _buildSummaryRow(
-            'Discount (${cartProvider.isDiscountPercentage ? '${cartProvider.discount.toInt()}%' : '₱${cartProvider.discount.toStringAsFixed(2)}'})',
-            '-₱${discount.toStringAsFixed(2)}',
-            color: AppColors.error,
+        Container(
+          padding: const EdgeInsets.all(AppDimensions.sm),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+            border: Border.all(color: AppColors.border.withValues(alpha: 0.3)),
           ),
-        ],
-        if (cartProvider.applyTax) ...[
-          const SizedBox(height: 2),
-          _buildSummaryRow(
-            'Tax (${(cartProvider.taxRate * 100).toInt()}%)',
-            '₱${tax.toStringAsFixed(2)}',
-            color: AppColors.textSecondary,
+          child: Column(
+            children: [
+              _buildSummaryRow('Subtotal', '₱${subtotal.toStringAsFixed(2)}'),
+              if (discount > 0) ...[
+                const SizedBox(height: 2),
+                _buildSummaryRow(
+                  'Discount (${cartProvider.isDiscountPercentage ? '${cartProvider.discount.toInt()}%' : '₱${cartProvider.discount.toStringAsFixed(2)}'})',
+                  '-₱${discount.toStringAsFixed(2)}',
+                  color: AppColors.error,
+                ),
+              ],
+              if (cartProvider.applyTax) ...[
+                const SizedBox(height: 2),
+                _buildSummaryRow(
+                  'Tax (${(cartProvider.taxRate * 100).toInt()}%)',
+                  '₱${tax.toStringAsFixed(2)}',
+                  color: AppColors.textSecondary,
+                ),
+              ],
+            ],
           ),
-        ],
+        ),
         const SizedBox(height: AppDimensions.sm),
         const Divider(color: AppColors.border, height: 1),
         const SizedBox(height: AppDimensions.sm),
-        _buildSummaryRow(
-          'Total',
-          '₱${total.toStringAsFixed(2)}',
-          isBold: true,
-          fontSize: isMobile ? 18 : 20,
-          color: AppColors.primary,
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: AppDimensions.xs, horizontal: AppDimensions.sm),
+          decoration: BoxDecoration(
+            gradient: AppColors.primaryGradient,
+            borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Total',
+                style: AppTypography.headingSmall.copyWith(
+                  fontSize: isMobile ? 18 : 20,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+              Text(
+                '₱${total.toStringAsFixed(2)}',
+                style: AppTypography.headingMedium.copyWith(
+                  fontSize: isMobile ? 18 : 20,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: AppDimensions.lg),
 
@@ -407,9 +562,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         SizedBox(
           height: isMobile ? 50 : 56,
           child: ElevatedButton(
-            onPressed: (isCartEmpty || displayChange < 0 || _isProcessing) ? null : _processPayment,
+            onPressed: _isProcessing ? null : () => _handleConfirmPayment(context),
             style: ElevatedButton.styleFrom(
-              backgroundColor: isCartEmpty ? AppColors.textMuted : AppColors.primary,
+              backgroundColor: (isCartEmpty || isShortage) ? AppColors.textMuted : AppColors.primary,
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
@@ -440,7 +595,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       Text(
                         isCartEmpty
                             ? 'Cart is empty'
-                            : 'Confirm Payment (${items.length} items)',
+                            : isShortage
+                                ? 'Shortage! Increase amount'
+                                : 'Confirm Payment (${items.length} items)',
                       ),
                     ],
                   ),
@@ -474,7 +631,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 vertical: isMobile ? AppDimensions.sm : AppDimensions.md,
               ),
               decoration: BoxDecoration(
-                color: isSelected ? AppColors.primary : AppColors.surface,
+                gradient: isSelected ? AppColors.primaryGradient : null,
+                color: isSelected ? null : AppColors.surface,
                 borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
                 border: Border.all(
                   color: isSelected ? AppColors.primary : AppColors.border,
@@ -524,31 +682,34 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     double fontSize = 14,
     Color color = AppColors.textPrimary,
   }) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          label,
-          style: AppTypography.bodyMedium.copyWith(
-            fontSize: fontSize,
-            fontWeight: isBold ? FontWeight.bold : FontWeight.w400,
-            color: isBold ? AppColors.textPrimary : color,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: AppTypography.bodyMedium.copyWith(
+              fontSize: fontSize,
+              fontWeight: isBold ? FontWeight.bold : FontWeight.w500,
+              color: isBold ? AppColors.textPrimary : color,
+            ),
           ),
-        ),
-        Text(
-          value,
-          style: AppTypography.bodyMedium.copyWith(
-            fontSize: fontSize,
-            fontWeight: isBold ? FontWeight.bold : FontWeight.w500,
-            color: isBold ? AppColors.primary : color,
+          Text(
+            value,
+            style: AppTypography.bodyMedium.copyWith(
+              fontSize: fontSize,
+              fontWeight: isBold ? FontWeight.bold : FontWeight.w600,
+              color: isBold ? AppColors.primary : color,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
   // ─── Cart Item ──────────────────────────────────────────────────
-  Widget _buildCartItem(CartItem item) {
+  Widget _buildCartItem(CartItem item, {required bool isDesktop}) {
     final screenWidth = MediaQuery.of(context).size.width;
     final isMobile = screenWidth < 900;
     final product = item.product;
@@ -557,8 +718,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final effectivePrice = item.effectivePrice;
     final totalPrice = item.total;
 
-    // Determine which image to display: variant image > product image > placeholder
-    String? imageUrl = variant?.imageUrl ?? product.imageUrl;
+    final imageUrl = variant?.imageUrl ?? product.imageUrl;
+    final isVariantArchived = variant?.isArchived ?? false;
 
     return Padding(
       padding: EdgeInsets.symmetric(
@@ -568,15 +729,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-            child: imageUrl != null && imageUrl.isNotEmpty
-                ? Image.network(
-                    imageUrl,
-                    width: isMobile ? 40 : 48,
-                    height: isMobile ? 40 : 48,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => _placeholderImage(isMobile),
-                  )
-                : _placeholderImage(isMobile),
+            child: Container(
+              width: isMobile ? 40 : 48,
+              height: isMobile ? 40 : 48,
+              color: AppColors.borderLight,
+              child: imageUrl != null && imageUrl.isNotEmpty
+                  ? Image.network(
+                      imageUrl,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => _placeholderImage(isMobile),
+                    )
+                  : _placeholderImage(isMobile),
+            ),
           ),
           const SizedBox(width: AppDimensions.md),
           Expanded(
@@ -591,7 +755,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         style: AppTypography.bodyMedium.copyWith(
                           fontSize: isMobile ? 13 : 14,
                           fontWeight: FontWeight.w500,
-                          color: AppColors.textPrimary,
+                          color: isVariantArchived
+                              ? Colors.grey.shade500
+                              : AppColors.textPrimary,
+                          decoration: isVariantArchived
+                              ? TextDecoration.lineThrough
+                              : null,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -602,27 +771,59 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                         decoration: BoxDecoration(
-                          color: AppColors.primary.withValues(alpha: 0.1),
+                          color: isVariantArchived
+                              ? Colors.grey.shade200
+                              : AppColors.primary.withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
                           variant.variantName,
                           style: AppTypography.labelSmall.copyWith(
                             fontSize: 9,
-                            color: AppColors.primary,
+                            color: isVariantArchived
+                                ? Colors.grey.shade600
+                                : AppColors.primary,
                             fontWeight: FontWeight.w500,
+                            decoration: isVariantArchived
+                                ? TextDecoration.lineThrough
+                                : null,
                           ),
                         ),
                       ),
+                      if (isVariantArchived) ...[
+                        const SizedBox(width: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade300,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            'Archived',
+                            style: AppTypography.labelSmall.copyWith(
+                              fontSize: 8,
+                              color: Colors.grey.shade700,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ],
                 ),
-                Text(
-                  '₱${effectivePrice.toStringAsFixed(2)} × $quantity',
-                  style: AppTypography.bodyMedium.copyWith(
-                    fontSize: isMobile ? 12 : 13,
-                    color: AppColors.textSecondary,
-                  ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Text(
+                      '₱${effectivePrice.toStringAsFixed(2)} × $quantity',
+                      style: AppTypography.bodyMedium.copyWith(
+                        fontSize: isMobile ? 12 : 13,
+                        color: isVariantArchived
+                            ? Colors.grey.shade500
+                            : AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -632,7 +833,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             style: AppTypography.bodyMedium.copyWith(
               fontSize: isMobile ? 14 : 16,
               fontWeight: FontWeight.bold,
-              color: AppColors.textPrimary,
+              color: isVariantArchived
+                  ? Colors.grey.shade500
+                  : AppColors.textPrimary,
             ),
           ),
         ],
@@ -655,10 +858,24 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   Widget _buildEmptyCart() {
     return Center(
-      child: Text(
-        'Your cart is empty',
-        style: AppTypography.bodyMedium.copyWith(
-          color: AppColors.textSecondary,
+      child: Padding(
+        padding: const EdgeInsets.all(AppDimensions.lg),
+        child: Column(
+          children: [
+            Icon(
+              PhosphorIcons.shoppingCart,
+              size: 48,
+              color: AppColors.textMuted,
+            ),
+            const SizedBox(height: AppDimensions.sm),
+            Text(
+              'Your cart is empty',
+              style: AppTypography.bodyMedium.copyWith(
+                color: AppColors.textSecondary,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -667,8 +884,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   // ─── Process Payment ──────────────────────────────────────────
   Future<void> _processPayment() async {
     final cartProvider = Provider.of<CartProvider>(context, listen: false);
+    final productProvider = Provider.of<ProductProvider>(context, listen: false);
 
-    // ─── Capture all values BEFORE clearing the cart ──────────────
     final itemsSnapshot = List<CartItem>.from(cartProvider.items);
     final paidAmount = double.tryParse(_amountController.text) ?? 0;
     final subtotalBefore = cartProvider.subtotal;
@@ -676,11 +893,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final taxBefore = cartProvider.taxAmount;
     final totalBefore = cartProvider.total;
 
-    // ─── Cache change before processing ──────────────────────────
     final changeBeforeProcessing = _change;
     _cachedChange = changeBeforeProcessing;
 
-    // ─── Guard: if cart is empty ──────────────────────────────────
     if (itemsSnapshot.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -715,8 +930,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             paid: paidAmount,
             change: changeBeforeProcessing < 0 ? 0 : changeBeforeProcessing,
             onDone: () {
-              Navigator.pop(context); // close dialog
-              Navigator.pop(context); // pop checkout screen
+              // Refresh product list after checkout
+              productProvider.loadProducts(forceRefresh: true);
+              // Close the dialog
+              Navigator.pop(context);
+              // Close the checkout screen
+              Navigator.pop(context);
             },
           ),
         );
@@ -724,7 +943,44 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isProcessing = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Checkout failed: ${e.toString()}'),
+            backgroundColor: AppColors.error,
+          ),
+        );
       }
     }
+  }
+
+  // ─── Handle Confirm Payment ──────────────────────────────────
+  void _handleConfirmPayment(BuildContext context) {
+    final cartProvider = Provider.of<CartProvider>(context, listen: false);
+    final items = cartProvider.items;
+    final total = cartProvider.total;
+    final paidAmount = double.tryParse(_amountController.text) ?? 0;
+    final change = paidAmount - total;
+
+    if (items.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Your cart is empty. Add items first.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
+    if (change < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Insufficient payment. Please pay at least ₱${total.toStringAsFixed(2)}.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
+    _processPayment();
   }
 }

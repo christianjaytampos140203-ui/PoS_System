@@ -19,39 +19,38 @@ class CartPanel extends StatelessWidget {
     return Consumer<CartProvider>(
       builder: (context, cartProvider, child) {
         final items = cartProvider.items;
+        final isMobile = MediaQuery.of(context).size.width < 700;
 
-        return SizedBox(
-          width: 360, // fixed width – never changes
-          child: Container(
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              border: Border(
-                left: BorderSide(color: AppColors.border, width: 1),
+        return Container(
+          width: isMobile ? double.infinity : 380,
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: isMobile
+                ? null
+                : Border(
+                    left: BorderSide(color: AppColors.border.withValues(alpha: 0.5), width: 1),
+                  ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.max,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildHeader(context, cartProvider),
+              Expanded(
+                child: items.isEmpty
+                    ? _buildEmptyCart()
+                    : ListView.separated(
+                        padding: const EdgeInsets.symmetric(vertical: AppDimensions.xs),
+                        itemCount: items.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 2),
+                        itemBuilder: (context, index) {
+                          final cartItem = items[index];
+                          return _buildCartItem(context, cartItem);
+                        },
+                      ),
               ),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.max,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildHeader(context, cartProvider),
-                Expanded(
-                  child: items.isEmpty
-                      ? _buildEmptyCart()
-                      : ListView.separated(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: AppDimensions.sm,
-                          ),
-                          itemCount: items.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 4),
-                          itemBuilder: (context, index) {
-                            final cartItem = items[index];
-                            return _buildCartItem(context, cartItem);
-                          },
-                        ),
-                ),
-                _buildFooter(context, cartProvider),
-              ],
-            ),
+              _buildFooter(context, cartProvider),
+            ],
           ),
         );
       },
@@ -68,27 +67,26 @@ class CartPanel extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(AppDimensions.md),
       decoration: BoxDecoration(
-        color: AppColors.borderLight,
+        color: AppColors.surface,
         border: Border(
-          bottom: BorderSide(color: AppColors.border, width: 1),
+          bottom: BorderSide(color: AppColors.border.withValues(alpha: 0.3), width: 1),
         ),
       ),
       child: Row(
         children: [
-          // ─── Left: icon + title + subtitle ──────────────────────
           Expanded(
             child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(6),
+                  padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.1),
+                    gradient: AppColors.primaryGradient,
                     borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
                   ),
                   child: Icon(
                     PhosphorIcons.shoppingCart,
                     size: AppDimensions.iconMedium,
-                    color: AppColors.primary,
+                    color: Colors.white,
                   ),
                 ),
                 const SizedBox(width: AppDimensions.sm),
@@ -97,7 +95,7 @@ class CartPanel extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Cart',
+                      'Your Cart',
                       style: AppTypography.headingSmall.copyWith(
                         fontSize: 18,
                         fontWeight: FontWeight.w600,
@@ -105,50 +103,35 @@ class CartPanel extends StatelessWidget {
                         letterSpacing: -0.2,
                       ),
                     ),
-                    // Fixed‑height area for the subtitle – always occupies space
-                    SizedBox(
-                      height: 16,
-                      child: hasItems
-                          ? Text(
-                              '$itemCount items · ₱${total.toStringAsFixed(2)}',
-                              style: AppTypography.caption.copyWith(
-                                fontSize: 12,
-                                color: AppColors.textSecondary,
-                              ),
-                            )
-                          : null,
-                    ),
+                    if (hasItems)
+                      Text(
+                        '$itemCount item${itemCount > 1 ? 's' : ''} · ₱${total.toStringAsFixed(2)}',
+                        style: AppTypography.caption.copyWith(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
                   ],
                 ),
               ],
             ),
           ),
-
-          // ─── Right: "Clear All" button (with fixed width) ──────
-          SizedBox(
-            width: 80, // fixed width to prevent shifting
-            child: Visibility(
-              maintainSize: true,
-              maintainState: true,
-              maintainAnimation: true,
-              visible: hasItems,
-              child: TextButton(
-                onPressed: hasItems ? () => _confirmClearCart(context, provider) : null,
-                style: TextButton.styleFrom(
-                  foregroundColor: AppColors.error,
-                  textStyle: AppTypography.labelMedium.copyWith(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDimensions.sm,
-                  ),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          if (hasItems)
+            TextButton(
+              onPressed: () => _confirmClearCart(context, provider),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.error,
+                textStyle: AppTypography.labelMedium.copyWith(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
                 ),
-                child: const Text('Clear All'),
+                padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                minimumSize: const Size(70, 32),
               ),
+              child: const Text('Clear All'),
             ),
-          ),
         ],
       ),
     );
@@ -163,9 +146,9 @@ class CartPanel extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: AppColors.borderLight,
+                color: AppColors.borderLight.withValues(alpha: 0.4),
                 shape: BoxShape.circle,
               ),
               child: Icon(
@@ -204,25 +187,35 @@ class CartPanel extends StatelessWidget {
     final quantity = cartItem.quantity;
     final effectivePrice = cartItem.effectivePrice;
 
-    // Determine which image to display: variant image > product image > placeholder
-    String? imageUrl = variant?.imageUrl ?? product.imageUrl;
+    final imageUrl = variant?.imageUrl ?? product.imageUrl;
+    final isVariantArchived = variant?.isArchived ?? false;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppDimensions.md,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: AppDimensions.md),
       child: Container(
         decoration: BoxDecoration(
           color: AppColors.surface,
           borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-          border: Border.all(color: AppColors.border.withValues(alpha: 0.3), width: 1),
+          border: Border.all(
+            color: isVariantArchived
+                ? AppColors.error.withValues(alpha: 0.15)
+                : AppColors.border.withValues(alpha: 0.3),
+            width: isVariantArchived ? 1.5 : 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.cardShadow.withValues(alpha: 0.02),
+              blurRadius: 4,
+              offset: const Offset(0, 2),
+            ),
+          ],
         ),
         child: Padding(
           padding: const EdgeInsets.all(AppDimensions.sm),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              // ─── Thumbnail (fixed size) ────────────────────────
+              // ─── Thumbnail ────────────────────────────────────────
               ClipRRect(
                 borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
                 child: SizedBox(
@@ -239,7 +232,7 @@ class CartPanel extends StatelessWidget {
               ),
               const SizedBox(width: AppDimensions.md),
 
-              // ─── Info (takes remaining space but won't push controls) ──
+              // ─── Info ─────────────────────────────────────────────
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -253,7 +246,12 @@ class CartPanel extends StatelessWidget {
                             style: AppTypography.bodyMedium.copyWith(
                               fontSize: 14,
                               fontWeight: FontWeight.w500,
-                              color: AppColors.textPrimary,
+                              color: isVariantArchived
+                                  ? Colors.grey.shade500
+                                  : AppColors.textPrimary,
+                              decoration: isVariantArchived
+                                  ? TextDecoration.lineThrough
+                                  : null,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -264,18 +262,43 @@ class CartPanel extends StatelessWidget {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                             decoration: BoxDecoration(
-                              color: AppColors.primary.withValues(alpha: 0.1),
+                              color: isVariantArchived
+                                  ? Colors.grey.shade200
+                                  : AppColors.primary.withValues(alpha: 0.1),
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
                               variant.variantName,
                               style: AppTypography.labelSmall.copyWith(
                                 fontSize: 10,
-                                color: AppColors.primary,
+                                color: isVariantArchived
+                                    ? Colors.grey.shade600
+                                    : AppColors.primary,
                                 fontWeight: FontWeight.w500,
+                                decoration: isVariantArchived
+                                    ? TextDecoration.lineThrough
+                                    : null,
                               ),
                             ),
                           ),
+                          if (isVariantArchived) ...[
+                            const SizedBox(width: 4),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: Colors.grey.shade300,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                'Archived',
+                                style: AppTypography.labelSmall.copyWith(
+                                  fontSize: 8,
+                                  color: Colors.grey.shade700,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ],
                     ),
@@ -286,7 +309,10 @@ class CartPanel extends StatelessWidget {
                           '₱${effectivePrice.toStringAsFixed(2)}',
                           style: AppTypography.bodyMedium.copyWith(
                             fontSize: 13,
-                            color: AppColors.textSecondary,
+                            fontWeight: FontWeight.w500,
+                            color: isVariantArchived
+                                ? Colors.grey.shade500
+                                : AppColors.textSecondary,
                           ),
                         ),
                         const SizedBox(width: AppDimensions.sm),
@@ -294,8 +320,10 @@ class CartPanel extends StatelessWidget {
                           '× $quantity',
                           style: AppTypography.bodyMedium.copyWith(
                             fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: AppColors.primary,
+                            fontWeight: FontWeight.w600,
+                            color: isVariantArchived
+                                ? Colors.grey.shade500
+                                : AppColors.primary,
                           ),
                         ),
                       ],
@@ -304,7 +332,7 @@ class CartPanel extends StatelessWidget {
                 ),
               ),
 
-              // ─── Quantity controls (fixed width) ──────────────
+              // ─── Quantity controls ──────────────────────────────
               SizedBox(
                 width: 76,
                 child: Container(
@@ -318,39 +346,43 @@ class CartPanel extends StatelessWidget {
                     children: [
                       IconButton(
                         icon: const Icon(PhosphorIcons.minus, size: 14),
-                        onPressed: () => context.read<CartProvider>().decrementItem(
-                              product,
-                              variant: variant,
-                            ),
+                        onPressed: isVariantArchived
+                            ? null
+                            : () => context.read<CartProvider>().decrementItem(
+                                  product,
+                                  variant: variant,
+                                ),
                         splashRadius: 18,
                         padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 24,
-                          minHeight: 28,
-                        ),
-                        color: AppColors.textSecondary,
+                        constraints: const BoxConstraints(minWidth: 24, minHeight: 28),
+                        color: isVariantArchived
+                            ? AppColors.textMuted
+                            : AppColors.textSecondary,
                       ),
                       Text(
                         quantity.toString(),
                         style: AppTypography.bodyMedium.copyWith(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
-                          color: AppColors.textPrimary,
+                          color: isVariantArchived
+                              ? Colors.grey.shade500
+                              : AppColors.textPrimary,
                         ),
                       ),
                       IconButton(
                         icon: const Icon(PhosphorIcons.plus, size: 14),
-                        onPressed: () => context.read<CartProvider>().incrementItem(
-                              product,
-                              variant: variant,
-                            ),
+                        onPressed: isVariantArchived
+                            ? null
+                            : () => context.read<CartProvider>().incrementItem(
+                                  product,
+                                  variant: variant,
+                                ),
                         splashRadius: 18,
                         padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 24,
-                          minHeight: 28,
-                        ),
-                        color: AppColors.textPrimary,
+                        constraints: const BoxConstraints(minWidth: 24, minHeight: 28),
+                        color: isVariantArchived
+                            ? AppColors.textMuted
+                            : AppColors.textPrimary,
                       ),
                     ],
                   ),
@@ -359,7 +391,7 @@ class CartPanel extends StatelessWidget {
 
               const SizedBox(width: AppDimensions.xs),
 
-              // ─── Remove button (fixed width) ────────────────────
+              // ─── Remove button ──────────────────────────────────
               SizedBox(
                 width: 28,
                 child: IconButton(
@@ -370,11 +402,8 @@ class CartPanel extends StatelessWidget {
                       ),
                   splashRadius: 18,
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 24,
-                    minHeight: 28,
-                  ),
-                  color: AppColors.textMuted,
+                  constraints: const BoxConstraints(minWidth: 24, minHeight: 28),
+                  color: isVariantArchived ? Colors.grey.shade400 : AppColors.textMuted,
                 ),
               ),
             ],
@@ -392,9 +421,9 @@ class CartPanel extends StatelessWidget {
       return Container(
         padding: const EdgeInsets.all(AppDimensions.md),
         decoration: BoxDecoration(
-          color: AppColors.borderLight,
+          color: AppColors.surface,
           border: Border(
-            top: BorderSide(color: AppColors.border, width: 1),
+            top: BorderSide(color: AppColors.border.withValues(alpha: 0.3), width: 1),
           ),
         ),
         child: Center(
@@ -413,9 +442,9 @@ class CartPanel extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(AppDimensions.md),
       decoration: BoxDecoration(
-        color: AppColors.borderLight,
+        color: AppColors.surface,
         border: Border(
-          top: BorderSide(color: AppColors.border, width: 1),
+          top: BorderSide(color: AppColors.border.withValues(alpha: 0.3), width: 1),
         ),
       ),
       child: Column(
@@ -423,13 +452,9 @@ class CartPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(
-                child: _buildDiscountSection(context, provider),
-              ),
+              Expanded(child: _buildDiscountSection(context, provider)),
               const SizedBox(width: AppDimensions.sm),
-              Expanded(
-                child: _buildTaxSection(context, provider),
-              ),
+              Expanded(child: _buildTaxSection(context, provider)),
             ],
           ),
           const SizedBox(height: AppDimensions.sm),
@@ -441,9 +466,7 @@ class CartPanel extends StatelessWidget {
             onPressed: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(
-                  builder: (_) => const CheckoutScreen(),
-                ),
+                MaterialPageRoute(builder: (_) => const CheckoutScreen()),
               );
             },
             style: ElevatedButton.styleFrom(
@@ -460,7 +483,7 @@ class CartPanel extends StatelessWidget {
               ),
             ),
             child: Text(
-              'Checkout (${provider.itemCount} items)',
+              'Checkout (${provider.itemCount} item${provider.itemCount > 1 ? 's' : ''})',
             ),
           ),
         ],
@@ -479,7 +502,7 @@ class CartPanel extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-        border: Border.all(color: AppColors.border, width: 0.5),
+        border: Border.all(color: AppColors.border.withValues(alpha: 0.3), width: 0.5),
       ),
       padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm, vertical: 2),
       child: Row(
@@ -553,7 +576,7 @@ class CartPanel extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-        border: Border.all(color: AppColors.border, width: 0.5),
+        border: Border.all(color: AppColors.border.withValues(alpha: 0.3), width: 0.5),
       ),
       padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm, vertical: 2),
       child: Row(
@@ -562,6 +585,7 @@ class CartPanel extends StatelessWidget {
             value: provider.applyTax,
             onChanged: (value) => provider.toggleTax(value),
             activeThumbColor: AppColors.primary,
+            activeTrackColor: AppColors.primary.withValues(alpha: 0.3),
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           const SizedBox(width: 2),
@@ -656,13 +680,14 @@ class CartPanel extends StatelessWidget {
             style: AppTypography.labelLarge.copyWith(
               fontSize: 13,
               color: AppColors.textSecondary,
+              fontWeight: FontWeight.w500,
             ),
           ),
           Text(
             value,
             style: AppTypography.bodyMedium.copyWith(
               fontSize: 13,
-              fontWeight: FontWeight.w500,
+              fontWeight: FontWeight.w600,
               color: color ?? AppColors.textPrimary,
             ),
           ),

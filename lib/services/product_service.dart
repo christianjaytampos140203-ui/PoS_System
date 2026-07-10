@@ -7,110 +7,163 @@ import '../models/product_variant.dart';
 class ProductService {
   final SupabaseClient _supabase = Supabase.instance.client;
 
+  // ─── Fetch all products ──────────────────────────────────────────
   Future<List<Product>> fetchProducts({bool includeArchived = false}) async {
-    var query = _supabase
-        .from('products')
-        .select('*, suppliers(name), product_variants(*)');
-    if (!includeArchived) {
-      query = query.eq('is_archived', false);
+    try {
+      var query = _supabase
+          .from('products')
+          .select('*, suppliers(name), product_variants(*)');
+      if (!includeArchived) {
+        query = query.eq('is_archived', false);
+      }
+      final response = await query.order('name');
+      return (response as List).map((json) => Product.fromJson(json)).toList();
+    } catch (e) {
+      debugPrint('❌ fetchProducts error: $e');
+      rethrow;
     }
-    final response = await query.order('name');
-    return (response as List).map((json) => Product.fromJson(json)).toList();
   }
 
+  // ─── Fetch a single product with full details ──────────────────
+  Future<Product?> fetchProduct(String productId) async {
+    try {
+      final response = await _supabase
+          .from('products')
+          .select('*, suppliers(name), product_variants(*)')
+          .eq('id', productId)
+          .single();
+      return Product.fromJson(response);
+    } catch (e) {
+      debugPrint('❌ fetchProduct error: $e');
+      return null;
+    }
+  }
+
+  // ─── Create Product ──────────────────────────────────────────────
   Future<Product> createProduct(Product product) async {
-    final data = product.toJson();
-    data.remove('supplierName');
-    data.remove('variants');
+    try {
+      final data = product.toJson();
+      data.remove('supplierName');
+      data.remove('variants');
 
-    final response = await _supabase
-        .from('products')
-        .insert(data)
-        .select('*, suppliers(name)')
-        .single();
-    final productId = response['id'] as String;
+      final response = await _supabase
+          .from('products')
+          .insert(data)
+          .select('*, suppliers(name)')
+          .single();
+      final productId = response['id'] as String;
 
-    if (product.hasVariants && product.variants.isNotEmpty) {
-      for (final variant in product.variants) {
-        final variantData = variant.toJson();
-        variantData['product_id'] = productId;
-        await _supabase.from('product_variants').insert(variantData);
+      if (product.hasVariants && product.variants.isNotEmpty) {
+        for (final variant in product.variants) {
+          final variantData = variant.toJson();
+          variantData['product_id'] = productId;
+          await _supabase.from('product_variants').insert(variantData);
+        }
       }
-    }
 
-    final fullProduct = await _supabase
-        .from('products')
-        .select('*, suppliers(name), product_variants(*)')
-        .eq('id', productId)
-        .single();
-    return Product.fromJson(fullProduct);
+      final fullProduct = await _supabase
+          .from('products')
+          .select('*, suppliers(name), product_variants(*)')
+          .eq('id', productId)
+          .single();
+      return Product.fromJson(fullProduct);
+    } catch (e) {
+      debugPrint('❌ createProduct error: $e');
+      rethrow;
+    }
   }
 
+  // ─── Update Product ──────────────────────────────────────────────
+  /// Updates ONLY the product fields. Variants are managed separately
+  /// via dedicated endpoints (create/update/archive).
   Future<Product> updateProduct(Product product) async {
-    final data = product.toJson();
-    data.remove('supplierName');
-    data.remove('variants');
+    try {
+      final data = product.toJson();
+      // Remove fields that are not part of the products table
+      data.remove('supplierName');
+      data.remove('variants'); // variants are handled separately
 
-    await _supabase
-        .from('products')
-        .update(data)
-        .eq('id', product.id);
+      // Do NOT delete variants here – they would break foreign keys.
 
-    await _supabase
-        .from('product_variants')
-        .delete()
-        .eq('product_id', product.id);
+      await _supabase
+          .from('products')
+          .update(data)
+          .eq('id', product.id);
 
-    if (product.hasVariants && product.variants.isNotEmpty) {
-      for (final variant in product.variants) {
-        final variantData = variant.toJson();
-        variantData['product_id'] = product.id;
-        await _supabase.from('product_variants').insert(variantData);
-      }
+      // Fetch the updated product with its variants (unchanged)
+      final updatedProduct = await _supabase
+          .from('products')
+          .select('*, suppliers(name), product_variants(*)')
+          .eq('id', product.id)
+          .single();
+      return Product.fromJson(updatedProduct);
+    } catch (e) {
+      debugPrint('❌ updateProduct error: $e');
+      rethrow;
     }
-
-    final updatedProduct = await _supabase
-        .from('products')
-        .select('*, suppliers(name), product_variants(*)')
-        .eq('id', product.id)
-        .single();
-    return Product.fromJson(updatedProduct);
   }
 
+  // ─── Delete Product ──────────────────────────────────────────────
   Future<void> deleteProduct(String id) async {
-    await _supabase.from('products').delete().eq('id', id);
-  }
-
-  Future<Product> archiveProduct(String id) async {
-    final response = await _supabase
-        .from('products')
-        .update({'is_archived': true})
-        .eq('id', id)
-        .select('*, suppliers(name), product_variants(*)')
-        .single();
-    return Product.fromJson(response);
-  }
-
-  Future<Product> unarchiveProduct(String id) async {
-    final response = await _supabase
-        .from('products')
-        .update({'is_archived': false})
-        .eq('id', id)
-        .select('*, suppliers(name), product_variants(*)')
-        .single();
-    return Product.fromJson(response);
-  }
-
-  Future<List<Product>> searchProducts(String query, {bool includeArchived = false}) async {
-    var queryBuilder = _supabase
-        .from('products')
-        .select('*, suppliers(name), product_variants(*)')
-        .ilike('name', '%$query%');
-    if (!includeArchived) {
-      queryBuilder = queryBuilder.eq('is_archived', false);
+    try {
+      await _supabase.from('products').delete().eq('id', id);
+      debugPrint('✅ Product deleted: $id');
+    } catch (e) {
+      debugPrint('❌ deleteProduct error: $e');
+      rethrow;
     }
-    final response = await queryBuilder.order('name');
-    return (response as List).map((json) => Product.fromJson(json)).toList();
+  }
+
+  // ─── Archive Product ─────────────────────────────────────────────
+  Future<Product> archiveProduct(String id) async {
+    try {
+      final response = await _supabase
+          .from('products')
+          .update({'is_archived': true})
+          .eq('id', id)
+          .select('*, suppliers(name), product_variants(*)')
+          .single();
+      debugPrint('✅ Product archived: $id');
+      return Product.fromJson(response);
+    } catch (e) {
+      debugPrint('❌ archiveProduct error: $e');
+      rethrow;
+    }
+  }
+
+  // ─── Unarchive Product ───────────────────────────────────────────
+  Future<Product> unarchiveProduct(String id) async {
+    try {
+      final response = await _supabase
+          .from('products')
+          .update({'is_archived': false})
+          .eq('id', id)
+          .select('*, suppliers(name), product_variants(*)')
+          .single();
+      debugPrint('✅ Product unarchived: $id');
+      return Product.fromJson(response);
+    } catch (e) {
+      debugPrint('❌ unarchiveProduct error: $e');
+      rethrow;
+    }
+  }
+
+  // ─── Search Products ─────────────────────────────────────────────
+  Future<List<Product>> searchProducts(String query, {bool includeArchived = false}) async {
+    try {
+      var queryBuilder = _supabase
+          .from('products')
+          .select('*, suppliers(name), product_variants(*)')
+          .ilike('name', '%$query%');
+      if (!includeArchived) {
+        queryBuilder = queryBuilder.eq('is_archived', false);
+      }
+      final response = await queryBuilder.order('name');
+      return (response as List).map((json) => Product.fromJson(json)).toList();
+    } catch (e) {
+      debugPrint('❌ searchProducts error: $e');
+      rethrow;
+    }
   }
 
   // ─── Variant CRUD ──────────────────────────────────────────────
@@ -121,6 +174,7 @@ class ProductService {
           .insert(variant.toJson())
           .select()
           .single();
+      debugPrint('✅ Variant created: ${variant.variantName}');
       return ProductVariant.fromJson(response);
     } catch (e) {
       debugPrint('❌ createVariant failed: $e');
@@ -130,49 +184,78 @@ class ProductService {
   }
 
   Future<ProductVariant> updateVariant(ProductVariant variant) async {
-    final response = await _supabase
-        .from('product_variants')
-        .update(variant.toJson())
-        .eq('id', variant.id)
-        .select()
-        .single();
-    return ProductVariant.fromJson(response);
+    try {
+      final response = await _supabase
+          .from('product_variants')
+          .update(variant.toJson())
+          .eq('id', variant.id)
+          .select()
+          .single();
+      debugPrint('✅ Variant updated: ${variant.variantName}');
+      return ProductVariant.fromJson(response);
+    } catch (e) {
+      debugPrint('❌ updateVariant error: $e');
+      rethrow;
+    }
   }
 
   Future<ProductVariant> fetchVariant(String variantId) async {
-    final response = await _supabase
-        .from('product_variants')
-        .select()
-        .eq('id', variantId)
-        .single();
-    return ProductVariant.fromJson(response);
+    try {
+      final response = await _supabase
+          .from('product_variants')
+          .select()
+          .eq('id', variantId)
+          .single();
+      return ProductVariant.fromJson(response);
+    } catch (e) {
+      debugPrint('❌ fetchVariant error: $e');
+      rethrow;
+    }
   }
 
   Future<void> deleteVariant(String id) async {
-    await _supabase.from('product_variants').delete().eq('id', id);
+    try {
+      await _supabase.from('product_variants').delete().eq('id', id);
+      debugPrint('✅ Variant deleted: $id');
+    } catch (e) {
+      debugPrint('❌ deleteVariant error: $e');
+      rethrow;
+    }
   }
 
   Future<ProductVariant> archiveVariant(String variantId) async {
-    final response = await _supabase
-        .from('product_variants')
-        .update({'is_archived': true})
-        .eq('id', variantId)
-        .select()
-        .single();
-    return ProductVariant.fromJson(response);
+    try {
+      final response = await _supabase
+          .from('product_variants')
+          .update({'is_archived': true})
+          .eq('id', variantId)
+          .select()
+          .single();
+      debugPrint('✅ Variant archived: $variantId');
+      return ProductVariant.fromJson(response);
+    } catch (e) {
+      debugPrint('❌ archiveVariant error: $e');
+      rethrow;
+    }
   }
 
   Future<ProductVariant> unarchiveVariant(String variantId) async {
-    final response = await _supabase
-        .from('product_variants')
-        .update({'is_archived': false})
-        .eq('id', variantId)
-        .select()
-        .single();
-    return ProductVariant.fromJson(response);
+    try {
+      final response = await _supabase
+          .from('product_variants')
+          .update({'is_archived': false})
+          .eq('id', variantId)
+          .select()
+          .single();
+      debugPrint('✅ Variant unarchived: $variantId');
+      return ProductVariant.fromJson(response);
+    } catch (e) {
+      debugPrint('❌ unarchiveVariant error: $e');
+      rethrow;
+    }
   }
 
-  // ─── Image Upload (throws detailed error) ──────────────────────
+  // ─── Image Upload ──────────────────────────────────────────────
   Future<String> uploadImage({
     required Uint8List bytes,
     required String filename,

@@ -5,6 +5,8 @@ import '../models/app_user.dart';
 class AuthService {
   final SupabaseClient _supabase = Supabase.instance.client;
 
+  Session? get currentSession => _supabase.auth.currentSession;
+
   // ─── Sign In with Email/Password ──────────────────────────────
   Future<AppUser?> signInWithEmailPassword(String email, String password) async {
     try {
@@ -22,89 +24,27 @@ class AuthService {
     }
   }
 
-  // ─── Sign Up with Email/Password ──────────────────────────────
-  Future<AppUser?> signUpWithEmailPassword({
-    required String email,
-    required String password,
-    required String name,
-    String? phone,
-    String role = 'cashier',
-  }) async {
-    try {
-      final response = await _supabase.auth.signUp(
-        email: email,
-        password: password,
-        data: {'name': name, 'phone': phone, 'role': role},
-      );
-      final user = response.user;
-      if (user == null) {
-        throw Exception('Sign-up failed. Please check your email for confirmation.');
-      }
-      await _supabase.rpc('insert_profile', params: {
-        'p_user_id': user.id,
-        'p_email': email,
-        'p_name': name,
-        'p_phone': phone,
-        'p_role': role,
-      });
-      return AppUser(
-        id: user.id,
-        email: user.email!,
-        role: role,
-        displayName: name,
-        avatarUrl: null,
-      );
-    } on AuthException catch (e) {
-      if (e.message.contains('rate limit')) {
-        throw Exception('Too many attempts. Please wait a few minutes.');
-      }
-      if (e.message.contains('email') && e.message.contains('already')) {
-        throw Exception('This email is already registered. Please use a different email or log in.');
-      }
-      if (e.message.contains('weak password')) {
-        throw Exception('Password is too weak. Use at least 8 characters with uppercase, lowercase, number, and special character.');
-      }
-      throw Exception(e.message);
-    } catch (e) {
-      throw Exception('Sign-up error: $e');
-    }
-  }
-
   // ─── Send Magic Link ──────────────────────────────────────────
   Future<void> sendMagicLink(String email) async {
     try {
       await _supabase.auth.signInWithOtp(email: email);
+      debugPrint('✅ Magic link sent to $email');
     } catch (e) {
       debugPrint('❌ sendMagicLink error: $e');
       throw Exception('Failed to send magic link: $e');
     }
   }
 
-  // ─── (Deprecated) Send OTP ────────────────────────────────────
-  Future<void> sendOtp(String email) => sendMagicLink(email);
-
-  // ─── Verify OTP (kept for compatibility) ──────────────────────
-  Future<AuthResponse> verifyOtp(String email, String token) async {
+  // ─── Update Password ──────────────────────────────────────────
+  Future<void> updatePassword(String newPassword) async {
     try {
-      return await _supabase.auth.verifyOTP(
-        email: email,
-        token: token,
-        type: OtpType.email,
+      await _supabase.auth.updateUser(
+        UserAttributes(password: newPassword),
       );
+      debugPrint('✅ Password updated');
     } catch (e) {
-      debugPrint('❌ verifyOtp error: $e');
-      throw Exception('OTP verification failed: $e');
-    }
-  }
-
-  // ─── Handle magic link callback on web ────────────────────────
-  Future<Session?> getSessionFromUrl(Uri uri) async {
-    try {
-      final response = await _supabase.auth.getSessionFromUrl(uri);
-      return response.session; // Extract session from response
-    } catch (e) {
-      debugPrint('❌ getSessionFromUrl error: $e');
-      return null;
+      debugPrint('❌ updatePassword error: $e');
+      throw Exception('Failed to set password: $e');
     }
   }
 
@@ -134,82 +74,75 @@ class AuthService {
     }
   }
 
-  // ─── Update Password ──────────────────────────────────────────
-  Future<void> updatePassword(String newPassword) async {
-    try {
-      await _supabase.auth.updateUser(
-        UserAttributes(password: newPassword),
-      );
-      debugPrint('✅ Password updated');
-    } catch (e) {
-      debugPrint('❌ updatePassword error: $e');
-      throw Exception('Failed to set password: $e');
-    }
-  }
-
-  // ─── Resend Confirmation Email ────────────────────────────────
-  Future<void> resendConfirmationEmail(String email) async {
-    try {
-      await _supabase.auth.resend(
-        type: OtpType.signup,
-        email: email,
-      );
-    } on AuthException catch (e) {
-      throw Exception('Failed to resend confirmation: ${e.message}');
-    } catch (e) {
-      throw Exception('An unexpected error occurred: $e');
-    }
-  }
-
   // ─── Sign Out ──────────────────────────────────────────────────
   Future<void> signOut() async {
     await _supabase.auth.signOut();
+    debugPrint('✅ User signed out');
   }
 
   // ─── Get Current User ──────────────────────────────────────────
   Future<AppUser?> getCurrentUser() async {
     try {
       final session = _supabase.auth.currentSession;
-      if (session == null) return null;
+      if (session == null) {
+        debugPrint('ℹ️ No current session');
+        return null;
+      }
       final user = session.user;
+      debugPrint('🔍 getCurrentUser: user email = ${user.email}');
       return await _getOrCreateProfile(user);
     } catch (e) {
+      debugPrint('❌ getCurrentUser error: $e');
       return null;
     }
   }
 
   // ─── Helper: Get or create profile ────────────────────────────
   Future<AppUser?> _getOrCreateProfile(User user) async {
-    var profileData = await _supabase
-        .from('profiles')
-        .select('role, display_name, avatar_url')
-        .eq('id', user.id)
-        .maybeSingle();
+    try {
+      debugPrint('🔍 _getOrCreateProfile for user: ${user.email}');
 
-    if (profileData == null) {
-      // ✅ New user – mark as 'pending'
-      final email = user.email!;
-      await _supabase.rpc('insert_profile', params: {
-        'p_user_id': user.id,
-        'p_email': email,
-        'p_name': null,
-        'p_phone': null,
-        'p_role': 'pending',
-      });
-
-      profileData = await _supabase
+      var profileData = await _supabase
           .from('profiles')
           .select('role, display_name, avatar_url')
           .eq('id', user.id)
           .maybeSingle();
-    }
 
-    return AppUser(
-      id: user.id,
-      email: user.email!,
-      role: profileData?['role'] as String? ?? 'pending',
-      displayName: profileData?['display_name'] as String?,
-      avatarUrl: profileData?['avatar_url'] as String?,
-    );
+      if (profileData == null) {
+        final email = user.email!;
+        debugPrint('📝 Creating profile for user: $email');
+
+        await _supabase.rpc('insert_profile', params: {
+          'p_user_id': user.id,
+          'p_email': email,
+          'p_name': null,
+          'p_phone': null,
+          'p_role': 'pending',
+        });
+
+        profileData = await _supabase
+            .from('profiles')
+            .select('role, display_name, avatar_url')
+            .eq('id', user.id)
+            .maybeSingle();
+
+        debugPrint('✅ Profile created with role: pending');
+      } else {
+        debugPrint('✅ Profile found with role: ${profileData['role']}');
+      }
+
+      // Use null-aware operators safely – they are correct here because
+      // profileData could theoretically be null if the second fetch fails.
+      return AppUser(
+        id: user.id,
+        email: user.email!,
+        role: profileData?['role'] as String? ?? 'pending',
+        displayName: profileData?['display_name'] as String?,
+        avatarUrl: profileData?['avatar_url'] as String?,
+      );
+    } catch (e) {
+      debugPrint('❌ _getOrCreateProfile error: $e');
+      return null;
+    }
   }
 }

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:retail_pos/models/category.dart';
+import 'package:retail_pos/models/supplier.dart';
 
 // Theme
 import '../../../theme/app_colors.dart';
@@ -55,7 +57,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   String? _selectedSupplierId;
 
   // ─── Image ──────────────────────────────────────────────────────
-  // ✅ Replaced File with bytes + filename for web compatibility
   Uint8List? _selectedFileBytes;
   String? _selectedFileName;
   String? _existingImageUrl;
@@ -68,10 +69,35 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   bool _hasVariants = false;
   bool _showArchivedVariants = false;
 
-  // ─── Helper: are we editing an existing product? ──────────────
-  bool get _isEditingExisting => widget.product != null && widget.product!.id.isNotEmpty;
+  // ─── Total stock (base + variants) ──────────────────────────────
+  int _totalStock = 0;
 
-  // ─── Lifecycle ──────────────────────────────────────────────────
+  bool get _isEditingExisting =>
+      widget.product != null && widget.product!.id.isNotEmpty;
+
+  // ─── Helper: deduplicate variants by ID ──────────────────────────
+  List<ProductVariant> _deduplicateVariants(List<ProductVariant> variants) {
+    final unique = <ProductVariant>[];
+    final seenIds = <String>{};
+    for (final v in variants) {
+      if (seenIds.add(v.id)) {
+        unique.add(v);
+      }
+    }
+    return unique;
+  }
+
+  // ─── Compute total stock from base stock + variants ──────────────
+  void _updateTotalStock() {
+    final baseStock = int.tryParse(_stockController.text) ?? 0;
+    final variantSum = _variants
+        .where((v) => !v.isArchived)
+        .fold(0, (sum, v) => sum + v.stock);
+    setState(() {
+      _totalStock = baseStock + variantSum;
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -89,6 +115,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     if (_existingImageUrl != null && _existingImageUrl!.isNotEmpty) {
       _imageSource = 'existing';
     }
+    // Initialize variants with deduplication
     _variants =
         p?.variants
             .map(
@@ -111,7 +138,12 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
             )
             .toList() ??
         [];
+    _variants = _deduplicateVariants(_variants);
     _hasVariants = _variants.isNotEmpty;
+    _updateTotalStock(); // initial total
+
+    // Listen to stock controller changes to update total
+    _stockController.addListener(_updateTotalStock);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -153,6 +185,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
 
   @override
   void dispose() {
+    _stockController.removeListener(_updateTotalStock);
     _nameController.dispose();
     _barcodeController.dispose();
     _priceController.dispose();
@@ -167,7 +200,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.image,
         allowMultiple: false,
-        withData: true, // ✅ important for web
+        withData: true,
       );
       if (result != null && result.files.single.bytes != null) {
         final file = result.files.single;
@@ -231,7 +264,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     String selectedUnit = variant?.unitType ?? 'pcs';
     bool isDefault = variant?.isDefault ?? false;
 
-    // Variant image state – using bytes for web
     String? variantImageUrl = variant?.imageUrl;
     Uint8List? selectedVariantImageBytes;
     String? selectedVariantImageName;
@@ -242,9 +274,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
       context: context,
       builder: (_) => StatefulBuilder(
         builder: (context, setState) {
-          // Determine what to display
           Widget? imageWidget;
-          if (variantImageSource == 'file' && selectedVariantImageBytes != null) {
+          if (variantImageSource == 'file' &&
+              selectedVariantImageBytes != null) {
             imageWidget = Image.memory(
               selectedVariantImageBytes!,
               fit: BoxFit.cover,
@@ -258,7 +290,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => _buildVariantPlaceholder(),
             );
-          } else if (variantImageSource == 'existing' && variantImageUrl != null) {
+          } else if (variantImageSource == 'existing' &&
+              variantImageUrl != null) {
             imageWidget = Image.network(
               variantImageUrl!,
               fit: BoxFit.cover,
@@ -268,14 +301,22 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
 
           return AlertDialog(
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+              borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge),
             ),
+            elevation: AppDimensions.elevationHigh,
             title: Row(
               children: [
-                Icon(
-                  isEditing ? PhosphorIcons.pencil : PhosphorIcons.plus,
-                  color: AppColors.primary,
-                  size: AppDimensions.iconMedium,
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+                  ),
+                  child: Icon(
+                    isEditing ? PhosphorIcons.pencil : PhosphorIcons.plus,
+                    color: AppColors.primary,
+                    size: AppDimensions.iconMedium,
+                  ),
                 ),
                 const SizedBox(width: AppDimensions.sm),
                 Text(
@@ -290,7 +331,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // ─── Variant Image (small) ───────────────────────
                     _buildVariantImageSection(
                       imageWidget,
                       onPickFile: () async {
@@ -298,9 +338,10 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                           final result = await FilePicker.platform.pickFiles(
                             type: FileType.image,
                             allowMultiple: false,
-                            withData: true, // ✅ web
+                            withData: true,
                           );
-                          if (result != null && result.files.single.bytes != null) {
+                          if (result != null &&
+                              result.files.single.bytes != null) {
                             final file = result.files.single;
                             setState(() {
                               selectedVariantImageBytes = file.bytes;
@@ -337,7 +378,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                 onPressed: () {
                                   final url = controller.text.trim();
                                   if (url.isNotEmpty &&
-                                      Uri.tryParse(url)?.hasAbsolutePath == true) {
+                                      Uri.tryParse(url)?.hasAbsolutePath ==
+                                          true) {
                                     setState(() {
                                       variantImageUrlInput = url;
                                       selectedVariantImageBytes = null;
@@ -348,7 +390,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                     Navigator.pop(context);
                                   } else {
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('Invalid URL')),
+                                      const SnackBar(
+                                        content: Text('Invalid URL'),
+                                      ),
                                     );
                                   }
                                 },
@@ -369,7 +413,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                       },
                     ),
                     const SizedBox(height: AppDimensions.sm),
-                    // ─── Rest of variant fields ──────────────────────
                     TextFormField(
                       controller: nameController,
                       decoration: _variantInputDecoration(
@@ -434,14 +477,18 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                         Expanded(
                           child: TextFormField(
                             controller: skuController,
-                            decoration: _variantInputDecoration('SKU (optional)'),
+                            decoration: _variantInputDecoration(
+                              'SKU (optional)',
+                            ),
                           ),
                         ),
                         const SizedBox(width: AppDimensions.md),
                         Expanded(
                           child: TextFormField(
                             controller: reorderController,
-                            decoration: _variantInputDecoration('Reorder Alert'),
+                            decoration: _variantInputDecoration(
+                              'Reorder Alert',
+                            ),
                             keyboardType: TextInputType.number,
                           ),
                         ),
@@ -455,7 +502,10 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                           onChanged: (val) => isDefault = val!,
                           activeColor: AppColors.primary,
                         ),
-                        Text('Default variant', style: AppTypography.bodyMedium),
+                        Text(
+                          'Default variant',
+                          style: AppTypography.bodyMedium,
+                        ),
                       ],
                     ),
                   ],
@@ -475,23 +525,26 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                   final name = nameController.text.trim();
                   final price = double.tryParse(priceController.text.trim());
                   final stock = int.tryParse(stockController.text.trim());
-                  final reorder = int.tryParse(reorderController.text.trim()) ?? 5;
+                  final reorder =
+                      int.tryParse(reorderController.text.trim()) ?? 5;
                   if (name.isEmpty || price == null || stock == null) {
                     _showSnackbar('Please fill all required fields');
                     return;
                   }
 
-                  // Determine final image source – bytes or URL
                   String? finalVariantImageUrl;
                   Uint8List? imageBytesToUpload;
                   String? imageNameToUpload;
-                  if (variantImageSource == 'file' && selectedVariantImageBytes != null) {
+                  if (variantImageSource == 'file' &&
+                      selectedVariantImageBytes != null) {
                     imageBytesToUpload = selectedVariantImageBytes;
                     imageNameToUpload = selectedVariantImageName;
                     finalVariantImageUrl = null;
-                  } else if (variantImageSource == 'url' && variantImageUrlInput != null) {
+                  } else if (variantImageSource == 'url' &&
+                      variantImageUrlInput != null) {
                     finalVariantImageUrl = variantImageUrlInput;
-                  } else if (variantImageSource == 'existing' && variantImageUrl != null) {
+                  } else if (variantImageSource == 'existing' &&
+                      variantImageUrl != null) {
                     finalVariantImageUrl = variantImageUrl;
                   }
 
@@ -516,7 +569,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                     updatedAt: DateTime.now(),
                   );
 
-                  // ─── Handle variant save via provider ──────────────
                   if (_isEditingExisting) {
                     try {
                       final provider = Provider.of<ProductProvider>(
@@ -524,22 +576,22 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                         listen: false,
                       );
                       if (isEditing) {
-                        // Pass bytes instead of File
                         await provider.updateVariant(
                           newVariant,
                           imageBytes: imageBytesToUpload,
                           imageName: imageNameToUpload,
                         );
-                        // Update local list
-                        final idx = _variants.indexWhere((v) => v.id == variant.id);
+                        final idx = _variants.indexWhere(
+                          (v) => v.id == variant.id,
+                        );
                         if (idx != -1) {
-                          // Refresh from provider to get updated image URL
                           final updatedProduct = provider.products.firstWhere(
                             (p) => p.id == widget.product!.id,
                           );
                           setState(() {
-                            _variants = updatedProduct.variants;
+                            _variants = _deduplicateVariants(updatedProduct.variants);
                             _hasVariants = _variants.isNotEmpty;
+                            _updateTotalStock();
                           });
                         }
                       } else {
@@ -549,8 +601,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                           imageName: imageNameToUpload,
                         );
                         setState(() {
-                          _variants.add(created);
+                          _variants = _deduplicateVariants([..._variants, created]);
                           _hasVariants = _variants.isNotEmpty;
+                          _updateTotalStock();
                         });
                       }
                       Navigator.pop(context);
@@ -558,29 +611,39 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                       _showSnackbar('Error saving variant: $e');
                     }
                   } else {
-                    // ─── New product – keep in local list ──────────────
                     if (imageBytesToUpload != null) {
-                      _showSnackbar('Image will be uploaded after product creation. Please edit the variant later to add the image.');
-                      // Store variant without image
-                      final variantWithoutImage = newVariant.copyWith(imageUrl: null);
+                      _showSnackbar(
+                        'Image will be uploaded after product creation. Please edit the variant later to add the image.',
+                      );
+                      final variantWithoutImage = newVariant.copyWith(
+                        imageUrl: null,
+                      );
                       setState(() {
                         if (isEditing) {
-                          final idx = _variants.indexWhere((v) => v.id == variant.id);
+                          final idx = _variants.indexWhere(
+                            (v) => v.id == variant.id,
+                          );
                           if (idx != -1) _variants[idx] = variantWithoutImage;
                         } else {
                           _variants.add(variantWithoutImage);
                         }
+                        _variants = _deduplicateVariants(_variants);
                         _hasVariants = _variants.isNotEmpty;
+                        _updateTotalStock();
                       });
                     } else {
                       setState(() {
                         if (isEditing) {
-                          final idx = _variants.indexWhere((v) => v.id == variant.id);
+                          final idx = _variants.indexWhere(
+                            (v) => v.id == variant.id,
+                          );
                           if (idx != -1) _variants[idx] = newVariant;
                         } else {
                           _variants.add(newVariant);
                         }
+                        _variants = _deduplicateVariants(_variants);
                         _hasVariants = _variants.isNotEmpty;
+                        _updateTotalStock();
                       });
                     }
                     Navigator.pop(context);
@@ -590,7 +653,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                   backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                    borderRadius: BorderRadius.circular(
+                      AppDimensions.radiusMedium,
+                    ),
                   ),
                 ),
                 child: Text(isEditing ? 'Update' : 'Add'),
@@ -602,7 +667,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     );
   }
 
-  // ─── Variant Image Section (now accepts Widget for preview) ──
   Widget _buildVariantImageSection(
     Widget? imageWidget, {
     required VoidCallback onPickFile,
@@ -643,7 +707,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                   side: BorderSide(color: AppColors.border),
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+                    borderRadius: BorderRadius.circular(
+                      AppDimensions.radiusSmall,
+                    ),
                   ),
                 ),
               ),
@@ -659,7 +725,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                   side: BorderSide(color: AppColors.border),
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+                    borderRadius: BorderRadius.circular(
+                      AppDimensions.radiusSmall,
+                    ),
                   ),
                 ),
               ),
@@ -706,7 +774,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
         borderSide: BorderSide.none,
       ),
       filled: true,
-      fillColor: AppColors.borderLight,
+      fillColor: AppColors.surfaceVariant,
       labelStyle: AppTypography.labelMedium.copyWith(
         color: AppColors.textSecondary,
       ),
@@ -714,7 +782,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     );
   }
 
-  // ─── Toggle Variant Archive ──────────────────────────────────
   Future<void> _toggleVariantArchive(ProductVariant variant) async {
     try {
       final provider = Provider.of<ProductProvider>(context, listen: false);
@@ -723,13 +790,13 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
       } else {
         await provider.archiveVariant(variant.id);
       }
-      // Refresh variants from the provider's product
       final updatedProduct = provider.products.firstWhere(
         (p) => p.id == widget.product!.id,
       );
       setState(() {
-        _variants = updatedProduct.variants;
+        _variants = _deduplicateVariants(updatedProduct.variants);
         _hasVariants = _variants.isNotEmpty;
+        _updateTotalStock();
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -749,11 +816,24 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Delete Variant'),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+        ),
+        title: Row(
+          children: [
+            const Icon(PhosphorIcons.trash, color: AppColors.error),
+            const SizedBox(width: AppDimensions.sm),
+            Text(
+              'Delete Variant',
+              style: AppTypography.headingMedium.copyWith(fontSize: 18),
+            ),
+          ],
+        ),
         content: const Text('Are you sure you want to delete this variant?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
+            style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
             child: const Text('Cancel'),
           ),
           TextButton(
@@ -767,15 +847,14 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     if (confirm == true) {
       if (_isEditingExisting) {
         try {
-          final provider = Provider.of<ProductProvider>(
-            context,
-            listen: false,
-          );
+          final provider = Provider.of<ProductProvider>(context, listen: false);
           final variant = _variants.firstWhere((v) => v.id == id);
           await provider.deleteVariant(id, variant.productId);
           setState(() {
             _variants.removeWhere((v) => v.id == id);
+            _variants = _deduplicateVariants(_variants);
             _hasVariants = _variants.isNotEmpty;
+            _updateTotalStock();
           });
         } catch (e) {
           _showSnackbar('Error deleting variant: $e');
@@ -783,118 +862,124 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
       } else {
         setState(() {
           _variants.removeWhere((v) => v.id == id);
+          _variants = _deduplicateVariants(_variants);
           _hasVariants = _variants.isNotEmpty;
+          _updateTotalStock();
         });
       }
     }
   }
 
-  // ─── Helpers ─────────────────────────────────────────────────────
   void _showSnackbar(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message), backgroundColor: AppColors.error),
     );
   }
 
-  // ─── Submit ──────────────────────────────────────────────────────
-Future<void> _submitForm() async {
-  if (!_formKey.currentState!.validate()) return;
-  if (mounted) setState(() => _isUploading = true);
+  Future<void> _submitForm() async {
+    if (!_formKey.currentState!.validate()) return;
+    if (mounted) setState(() => _isUploading = true);
 
-  final catProvider = Provider.of<CategoryProvider>(context, listen: false);
-  final selectedCategory = catProvider.categories.firstWhere(
-    (cat) => cat.id == _selectedCategoryId,
-    orElse: () => catProvider.categories.first,
-  );
-
-  final hasVariants = _variants.isNotEmpty;
-
-  final product = Product(
-    id: widget.product?.id ?? '',
-    name: _nameController.text,
-    barcode: _barcodeController.text.isNotEmpty ? _barcodeController.text : null,
-    price: double.parse(_priceController.text),
-    stock: int.parse(_stockController.text),
-    unitType: _unitType,
-    reorderLevel: int.parse(_reorderLevelController.text),
-    category: selectedCategory.name,
-    imageUrl: _existingImageUrl,
-    supplierId: _selectedSupplierId,
-    hasVariants: hasVariants,
-    variants: _variants,
-    createdAt: widget.product?.createdAt ?? DateTime.now(),
-    updatedAt: DateTime.now(),
-  );
-
-  try {
-    String? finalImageUrl;
-
-    if (_imageSource == 'file' && _selectedFileBytes != null && _selectedFileName != null) {
-      final productService = ProductService();
-      try {
-        final uploadedUrl = await productService.uploadImage(
-          bytes: _selectedFileBytes!,
-          filename: _selectedFileName!,
-          productId: product.id.isNotEmpty ? product.id : 'temp',
-        );
-        finalImageUrl = uploadedUrl;
-      } catch (e) {
-        _showSnackbar('Image upload failed: $e');
-        // Continue saving the product without image
-      }
-    } else if (_imageSource == 'url' && _urlInput != null && _urlInput!.isNotEmpty) {
-      finalImageUrl = _urlInput;
-    } else if (_imageSource == 'existing') {
-      finalImageUrl = _existingImageUrl;
-    }
-
-    final updatedProduct = Product(
-      id: product.id,
-      name: product.name,
-      barcode: product.barcode,
-      price: product.price,
-      stock: product.stock,
-      unitType: product.unitType,
-      reorderLevel: product.reorderLevel,
-      category: product.category,
-      imageUrl: finalImageUrl,
-      supplierId: product.supplierId,
-      hasVariants: product.hasVariants,
-      variants: product.variants,
-      createdAt: product.createdAt,
-      updatedAt: product.updatedAt,
+    final catProvider = Provider.of<CategoryProvider>(context, listen: false);
+    final selectedCategory = catProvider.categories.firstWhere(
+      (cat) => cat.id == _selectedCategoryId,
+      orElse: () => catProvider.categories.first,
     );
 
-    final provider = Provider.of<ProductProvider>(context, listen: false);
+    // Use the current variant list to determine hasVariants flag
+    final hasVariants = _variants.isNotEmpty;
 
-    if (_isEditingExisting) {
-      // ✅ FIX: Set recordMovement: true to record both stock and price changes
-      await provider.updateProduct(updatedProduct, recordMovement: true);
-      // No need for separate recordPriceChange – handled inside updateProduct
-    } else {
-      // New product: save all at once
-      await provider.addProduct(updatedProduct);
-    }
+    // ─── Build the product object ──────────────────────────────
+    // For editing: we do NOT send variants – they are managed separately.
+    // For creating: we include the variants (deduplicated).
+    final product = Product(
+      id: widget.product?.id ?? '',
+      name: _nameController.text,
+      barcode: _barcodeController.text.isNotEmpty
+          ? _barcodeController.text
+          : null,
+      price: double.parse(_priceController.text),
+      stock: int.parse(_stockController.text),
+      unitType: _unitType,
+      reorderLevel: int.parse(_reorderLevelController.text),
+      category: selectedCategory.name,
+      imageUrl: _existingImageUrl,
+      supplierId: _selectedSupplierId,
+      hasVariants: hasVariants,
+      variants: _isEditingExisting ? [] : _deduplicateVariants(_variants),
+      createdAt: widget.product?.createdAt ?? DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
 
-    if (mounted) {
-      setState(() => _isUploading = false);
-      Navigator.pop(context);
-      widget.onSave();
-    }
-  } catch (e) {
-    if (mounted) {
-      setState(() => _isUploading = false);
-      _showSnackbar('Error: $e');
+    try {
+      String? finalImageUrl;
+
+      if (_imageSource == 'file' &&
+          _selectedFileBytes != null &&
+          _selectedFileName != null) {
+        final productService = ProductService();
+        try {
+          final uploadedUrl = await productService.uploadImage(
+            bytes: _selectedFileBytes!,
+            filename: _selectedFileName!,
+            productId: product.id.isNotEmpty ? product.id : 'temp',
+          );
+          finalImageUrl = uploadedUrl;
+        } catch (e) {
+          _showSnackbar('Image upload failed: $e');
+        }
+      } else if (_imageSource == 'url' &&
+          _urlInput != null &&
+          _urlInput!.isNotEmpty) {
+        finalImageUrl = _urlInput;
+      } else if (_imageSource == 'existing') {
+        finalImageUrl = _existingImageUrl;
+      }
+
+      final updatedProduct = Product(
+        id: product.id,
+        name: product.name,
+        barcode: product.barcode,
+        price: product.price,
+        stock: product.stock,
+        unitType: product.unitType,
+        reorderLevel: product.reorderLevel,
+        category: product.category,
+        imageUrl: finalImageUrl,
+        supplierId: product.supplierId,
+        hasVariants: product.hasVariants,
+        variants: product.variants, // will be [] for update, list for create
+        createdAt: product.createdAt,
+        updatedAt: product.updatedAt,
+      );
+
+      final provider = Provider.of<ProductProvider>(context, listen: false);
+
+      if (_isEditingExisting) {
+        // Update product without sending variants
+        await provider.updateProduct(updatedProduct, recordMovement: true);
+      } else {
+        // Create new product with variants
+        await provider.addProduct(updatedProduct);
+      }
+
+      if (mounted) {
+        setState(() => _isUploading = false);
+        Navigator.pop(context);
+        widget.onSave();
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isUploading = false);
+        _showSnackbar('Error: $e');
+      }
     }
   }
-}
 
-  // ─── Build ──────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
     final isEditing = widget.product != null;
 
-    // Determine what to display for the main product image
     Widget? imageWidget;
     if (_imageSource == 'file' && _selectedFileBytes != null) {
       imageWidget = Image.memory(
@@ -952,13 +1037,23 @@ Future<void> _submitForm() async {
       titlePadding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
       contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
       actionsPadding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge),
+      ),
+      elevation: AppDimensions.elevationHigh,
       title: Row(
         children: [
-          Icon(
-            isEditing ? PhosphorIcons.pencil : PhosphorIcons.plus,
-            color: AppColors.primary,
-            size: 26,
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+            ),
+            child: Icon(
+              isEditing ? PhosphorIcons.pencil : PhosphorIcons.plus,
+              color: AppColors.primary,
+              size: 26,
+            ),
           ),
           const SizedBox(width: 12),
           Text(
@@ -980,11 +1075,9 @@ Future<void> _submitForm() async {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // ─── Image ──────────────────────────────────────────
                 _buildImageSection(imageWidget),
                 const SizedBox(height: AppDimensions.md),
 
-                // ─── Basic Info ──────────────────────────────────
                 _buildSectionTitle('Basic Information'),
                 const SizedBox(height: AppDimensions.sm),
                 _buildTextField(
@@ -1000,28 +1093,65 @@ Future<void> _submitForm() async {
                 ),
                 const SizedBox(height: AppDimensions.md),
 
-                // ─── Pricing & Unit ──────────────────────────────
                 _buildSectionTitle('Pricing & Unit'),
                 const SizedBox(height: AppDimensions.sm),
                 _buildPriceAndStockFields(),
                 const SizedBox(height: AppDimensions.md),
 
-                // ─── Classification ──────────────────────────────
                 _buildSectionTitle('Classification'),
                 const SizedBox(height: AppDimensions.sm),
+                // ─── Category Dropdown with duplicate filtering and safe value ──
                 Consumer<CategoryProvider>(
                   builder: (context, catProvider, child) {
                     if (catProvider.isLoading &&
                         catProvider.categories.isEmpty) {
                       return const Center(child: CircularProgressIndicator());
                     }
+
+                    // Build a unique list of categories by ID
+                    final uniqueCategories = <Category>[];
+                    final seenIds = <String>{};
+                    for (var cat in catProvider.categories) {
+                      if (seenIds.add(cat.id)) {
+                        uniqueCategories.add(cat);
+                      }
+                    }
+
+                    // Sort: archived at the bottom
+                    uniqueCategories.sort((a, b) {
+                      if (a.isArchived == b.isArchived) {
+                        return a.name.compareTo(b.name);
+                      }
+                      return a.isArchived ? 1 : -1;
+                    });
+
+                    // Determine a valid value: if the current selection is not in the list, use null
+                    final validSelectedId = uniqueCategories.any(
+                      (cat) => cat.id == _selectedCategoryId,
+                    ) ? _selectedCategoryId : null;
+
+                    // Update the state variable only if the value differs
+                    if (_selectedCategoryId != validSelectedId) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) {
+                          setState(() {
+                            _selectedCategoryId = validSelectedId;
+                          });
+                        }
+                      });
+                    }
+
                     return DropdownButtonFormField<String>(
-                      initialValue: _selectedCategoryId,
+                      initialValue: validSelectedId,
                       decoration: _inputDecoration('Category'),
-                      items: catProvider.categories.map((cat) {
+                      items: uniqueCategories.map((cat) {
+                        String displayName = cat.name;
+                        if (cat.isArchived) {
+                          displayName += ' (Archived)';
+                        }
                         return DropdownMenuItem<String>(
                           value: cat.id,
-                          child: Text(cat.name),
+                          child: Text(displayName),
                         );
                       }).toList(),
                       onChanged: (value) =>
@@ -1032,22 +1162,58 @@ Future<void> _submitForm() async {
                   },
                 ),
                 const SizedBox(height: AppDimensions.md),
+                // ─── Supplier Dropdown with duplicate filtering and safe value ──
                 Consumer<SupplierProvider>(
                   builder: (context, supProvider, child) {
                     if (supProvider.isLoading &&
                         supProvider.suppliers.isEmpty) {
                       return const Center(child: CircularProgressIndicator());
                     }
+
+                    // Build a unique list of suppliers by ID
+                    final uniqueSuppliers = <Supplier>[];
+                    final seenIds = <String>{};
+                    for (var sup in supProvider.suppliers) {
+                      if (seenIds.add(sup.id)) {
+                        uniqueSuppliers.add(sup);
+                      }
+                    }
+
+                    // Sort: archived at the bottom
+                    uniqueSuppliers.sort((a, b) {
+                      if (a.isArchived == b.isArchived) {
+                        return a.name.compareTo(b.name);
+                      }
+                      return a.isArchived ? 1 : -1;
+                    });
+
+                    // Determine a valid value: if the current selection is not in the list, use null
+                    final validSelectedId = uniqueSuppliers.any(
+                      (sup) => sup.id == _selectedSupplierId,
+                    ) ? _selectedSupplierId : null;
+
+                    // Update the state variable only if the value differs
+                    if (_selectedSupplierId != validSelectedId) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) {
+                          setState(() {
+                            _selectedSupplierId = validSelectedId;
+                          });
+                        }
+                      });
+                    }
+
                     return DropdownButtonFormField<String>(
-                      initialValue: _selectedSupplierId,
-                      decoration: _inputDecoration(
-                        'Supplier',
-                        hint: 'Optional',
-                      ),
-                      items: supProvider.suppliers.map((sup) {
+                      initialValue: validSelectedId,
+                      decoration: _inputDecoration('Supplier', hint: 'Optional'),
+                      items: uniqueSuppliers.map((sup) {
+                        String displayName = sup.name;
+                        if (sup.isArchived) {
+                          displayName += ' (Archived)';
+                        }
                         return DropdownMenuItem<String>(
                           value: sup.id,
-                          child: Text(sup.name),
+                          child: Text(displayName),
                         );
                       }).toList(),
                       onChanged: (value) =>
@@ -1058,268 +1224,7 @@ Future<void> _submitForm() async {
                 const SizedBox(height: AppDimensions.md),
 
                 // ─── Variants ────────────────────────────────────
-                Container(
-                  decoration: BoxDecoration(
-                    color: AppColors.borderLight.withValues(alpha: 0.3),
-                    borderRadius: BorderRadius.circular(
-                      AppDimensions.radiusMedium,
-                    ),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  padding: const EdgeInsets.all(AppDimensions.md),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(PhosphorIcons.cube, color: AppColors.primary),
-                          const SizedBox(width: AppDimensions.sm),
-                          Text(
-                            'Variants',
-                            style: AppTypography.labelLarge.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          const Spacer(),
-                          if (_variants.isNotEmpty)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppDimensions.sm,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.primary,
-                                borderRadius: BorderRadius.circular(
-                                  AppDimensions.radiusSmall,
-                                ),
-                              ),
-                              child: Text(
-                                '${_variants.length}',
-                                style: AppTypography.labelSmall.copyWith(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          // ─── Show Archived Toggle ──────────────────
-                          Row(
-                            children: [
-                              const SizedBox(width: AppDimensions.sm),
-                              Text(
-                                'Show Archived',
-                                style: AppTypography.caption.copyWith(
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                              Switch(
-                                value: _showArchivedVariants,
-                                onChanged: (value) {
-                                  setState(() => _showArchivedVariants = value);
-                                },
-                                activeThumbColor: AppColors.primary,
-                                materialTapTargetSize:
-                                    MaterialTapTargetSize.shrinkWrap,
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: AppDimensions.sm),
-                      Text(
-                        'Add different versions of this product (size, flavor, color, etc.)',
-                        style: AppTypography.caption.copyWith(
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: AppDimensions.md),
-                      if (_variants.isNotEmpty)
-                        Card(
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              AppDimensions.radiusSmall,
-                            ),
-                            side: BorderSide(color: AppColors.border),
-                          ),
-                          child: ListView.separated(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            itemCount: _filteredVariants.length,
-                            separatorBuilder: (_, _) => const Divider(
-                              height: 1,
-                              color: AppColors.border,
-                            ),
-                            itemBuilder: (context, index) {
-                              final v = _filteredVariants[index];
-                              final isArchived = v.isArchived;
-                              final hasImage = v.imageUrl != null && v.imageUrl!.isNotEmpty;
-                              return ListTile(
-                                leading: hasImage
-                                    ? ClipRRect(
-                                        borderRadius: BorderRadius.circular(4),
-                                        child: Image.network(
-                                          v.imageUrl!,
-                                          width: 36,
-                                          height: 36,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, _, _) => Icon(
-                                            PhosphorIcons.cube,
-                                            color: isArchived
-                                                ? Colors.grey.shade500
-                                                : AppColors.primary,
-                                          ),
-                                        ),
-                                      )
-                                    : Icon(
-                                        PhosphorIcons.cube,
-                                        color: isArchived
-                                            ? Colors.grey.shade500
-                                            : AppColors.primary,
-                                      ),
-                                title: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        v.variantName,
-                                        style: AppTypography.bodyMedium.copyWith(
-                                          fontWeight: FontWeight.w500,
-                                          decoration: isArchived
-                                              ? TextDecoration.lineThrough
-                                              : null,
-                                          color: isArchived
-                                              ? Colors.grey.shade600
-                                              : AppColors.textPrimary,
-                                        ),
-                                      ),
-                                    ),
-                                    if (isArchived)
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 4,
-                                          vertical: 1,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: Colors.grey.shade300,
-                                          borderRadius: BorderRadius.circular(
-                                            AppDimensions.radiusSmall,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          'Archived',
-                                          style: AppTypography.labelSmall.copyWith(
-                                            color: Colors.grey.shade700,
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 10,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                subtitle: Text(
-                                  '₱${v.price.toStringAsFixed(2)}  |  Stock: ${v.stock}  |  Unit: ${v.unitType.toUpperCase()}',
-                                  style: AppTypography.bodySmall.copyWith(
-                                    color: isArchived
-                                        ? Colors.grey.shade500
-                                        : AppColors.textSecondary,
-                                  ),
-                                ),
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      icon: Icon(
-                                        isArchived
-                                            ? PhosphorIcons.archive
-                                            : PhosphorIcons.archive,
-                                        color: isArchived
-                                            ? AppColors.success
-                                            : AppColors.textSecondary,
-                                        size: 18,
-                                      ),
-                                      onPressed: () =>
-                                          _toggleVariantArchive(v),
-                                      tooltip: isArchived
-                                          ? 'Unarchive'
-                                          : 'Archive',
-                                    ),
-                                    IconButton(
-                                      icon: Icon(
-                                        PhosphorIcons.pencil,
-                                        size: 18,
-                                        color: AppColors.primary,
-                                      ),
-                                      onPressed: () => _showVariantForm(v),
-                                    ),
-                                    IconButton(
-                                      icon: Icon(
-                                        PhosphorIcons.trash,
-                                        size: 18,
-                                        color: AppColors.error,
-                                      ),
-                                      onPressed: () => _deleteVariant(v.id),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                      const SizedBox(height: AppDimensions.sm),
-                      ElevatedButton.icon(
-                        onPressed: () => _showVariantForm(),
-                        icon: const Icon(PhosphorIcons.plus, size: 16),
-                        label: const Text('Add Variant'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          side: BorderSide(color: AppColors.border),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              AppDimensions.radiusMedium,
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_variants.isNotEmpty) ...[
-                        const SizedBox(height: AppDimensions.sm),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppDimensions.md,
-                            vertical: AppDimensions.sm,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.warning.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(
-                              AppDimensions.radiusSmall,
-                            ),
-                            border: Border.all(
-                              color: AppColors.warning.withValues(alpha: 0.3),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                PhosphorIcons.info,
-                                color: AppColors.warning,
-                                size: AppDimensions.iconSmall,
-                              ),
-                              const SizedBox(width: AppDimensions.sm),
-                              Expanded(
-                                child: Text(
-                                  'Product price and stock are independent of variants. Variants have their own values.',
-                                  style: AppTypography.caption.copyWith(
-                                    color: AppColors.textSecondary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+                _buildVariantsSection(),
               ],
             ),
           ),
@@ -1339,7 +1244,7 @@ Future<void> _submitForm() async {
             elevation: 0,
             padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
             ),
             textStyle: AppTypography.buttonText,
           ),
@@ -1358,7 +1263,267 @@ Future<void> _submitForm() async {
     );
   }
 
-  // ─── Get filtered variants based on showArchived toggle ────
+  // ─── Variants Section ──────────────────────────────────────────────
+  Widget _buildVariantsSection() {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceVariant.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+        border: Border.all(color: AppColors.border),
+      ),
+      padding: const EdgeInsets.all(AppDimensions.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(PhosphorIcons.cube, color: AppColors.primary),
+              const SizedBox(width: AppDimensions.sm),
+              Text(
+                'Variants',
+                style: AppTypography.labelLarge.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const Spacer(),
+              if (_variants.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDimensions.sm,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary,
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+                  ),
+                  child: Text(
+                    '${_variants.length}',
+                    style: AppTypography.labelSmall.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              Row(
+                children: [
+                  const SizedBox(width: AppDimensions.sm),
+                  Text(
+                    'Show Archived',
+                    style: AppTypography.caption.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  Switch(
+                    value: _showArchivedVariants,
+                    onChanged: (value) {
+                      setState(() => _showArchivedVariants = value);
+                    },
+                    activeThumbColor: AppColors.primary,
+                    materialTapTargetSize:
+                        MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: AppDimensions.sm),
+          Text(
+            'Add different versions of this product (size, flavor, color, etc.)',
+            style: AppTypography.caption.copyWith(
+              color: AppColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: AppDimensions.md),
+          if (_variants.isNotEmpty)
+            Card(
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+                side: BorderSide(color: AppColors.border),
+              ),
+              child: ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: _filteredVariants.length,
+                separatorBuilder: (_, _) => const Divider(
+                  height: 1,
+                  color: AppColors.border,
+                ),
+                itemBuilder: (context, index) {
+                  final v = _filteredVariants[index];
+                  final isArchived = v.isArchived;
+                  final hasImage =
+                      v.imageUrl != null && v.imageUrl!.isNotEmpty;
+                  return ListTile(
+                    leading: hasImage
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: Image.network(
+                              v.imageUrl!,
+                              width: 36,
+                              height: 36,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => Icon(
+                                PhosphorIcons.cube,
+                                color: isArchived
+                                    ? Colors.grey.shade500
+                                    : AppColors.primary,
+                              ),
+                            ),
+                          )
+                        : Icon(
+                            PhosphorIcons.cube,
+                            color: isArchived
+                                ? Colors.grey.shade500
+                                : AppColors.primary,
+                          ),
+                    title: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            v.variantName,
+                            style: AppTypography.bodyMedium
+                                .copyWith(
+                                  fontWeight: FontWeight.w500,
+                                  decoration: isArchived
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                  color: isArchived
+                                      ? Colors.grey.shade600
+                                      : AppColors.textPrimary,
+                                ),
+                          ),
+                        ),
+                        if (isArchived)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.grey.shade300,
+                              borderRadius: BorderRadius.circular(
+                                AppDimensions.radiusSmall,
+                              ),
+                            ),
+                            child: Text(
+                              'Archived',
+                              style: AppTypography.labelSmall
+                                  .copyWith(
+                                    color: Colors.grey.shade700,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 10,
+                                  ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    subtitle: Text(
+                      '₱${v.price.toStringAsFixed(2)}  |  Stock: ${v.stock}  |  Unit: ${v.unitType.toUpperCase()}',
+                      style: AppTypography.bodySmall.copyWith(
+                        color: isArchived
+                            ? Colors.grey.shade500
+                            : AppColors.textSecondary,
+                      ),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: Icon(
+                            isArchived
+                                ? PhosphorIcons.archive
+                                : PhosphorIcons.archive,
+                            color: isArchived
+                                ? AppColors.success
+                                : AppColors.textSecondary,
+                            size: 18,
+                          ),
+                          onPressed: () => _toggleVariantArchive(v),
+                          tooltip: isArchived
+                              ? 'Unarchive'
+                              : 'Archive',
+                        ),
+                        IconButton(
+                          icon: Icon(
+                            PhosphorIcons.pencil,
+                            size: 18,
+                            color: AppColors.primary,
+                          ),
+                          onPressed: () => _showVariantForm(v),
+                        ),
+                        IconButton(
+                          icon: Icon(
+                            PhosphorIcons.trash,
+                            size: 18,
+                            color: AppColors.error,
+                          ),
+                          onPressed: () => _deleteVariant(v.id),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          const SizedBox(height: AppDimensions.sm),
+          ElevatedButton.icon(
+            onPressed: () => _showVariantForm(),
+            icon: const Icon(PhosphorIcons.plus, size: 16),
+            label: const Text('Add Variant'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              side: BorderSide(color: AppColors.border),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(
+                  AppDimensions.radiusMedium,
+                ),
+              ),
+            ),
+          ),
+          if (_variants.isNotEmpty) ...[
+            const SizedBox(height: AppDimensions.sm),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDimensions.md,
+                vertical: AppDimensions.sm,
+              ),
+              decoration: BoxDecoration(
+                color: AppColors.warning.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(
+                  AppDimensions.radiusSmall,
+                ),
+                border: Border.all(
+                  color: AppColors.warning.withValues(alpha: 0.3),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    PhosphorIcons.info,
+                    color: AppColors.warning,
+                    size: AppDimensions.iconSmall,
+                  ),
+                  const SizedBox(width: AppDimensions.sm),
+                  Expanded(
+                    child: Text(
+                      'Product price and stock are independent of variants. Variants have their own values.',
+                      style: AppTypography.caption.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   List<ProductVariant> get _filteredVariants {
     if (_showArchivedVariants) {
       return _variants;
@@ -1367,7 +1532,6 @@ Future<void> _submitForm() async {
     }
   }
 
-  // ─── Price & Stock Fields ──────────────────────────────────
   Widget _buildPriceAndStockFields() {
     return Column(
       children: [
@@ -1412,7 +1576,7 @@ Future<void> _submitForm() async {
             Expanded(
               child: _buildTextField(
                 controller: _stockController,
-                label: 'Product Stock',
+                label: 'Base Stock',
                 keyboardType: TextInputType.number,
                 validator: (v) {
                   if (v!.isEmpty) return 'Required';
@@ -1423,6 +1587,42 @@ Future<void> _submitForm() async {
             ),
             const SizedBox(width: AppDimensions.md),
             Expanded(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceVariant,
+                  borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Total Stock',
+                      style: AppTypography.labelMedium.copyWith(
+                        color: AppColors.textSecondary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$_totalStock',
+                      style: AppTypography.headingMedium.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.primary,
+                        fontSize: 20,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppDimensions.sm),
+        Row(
+          children: [
+            Expanded(
               child: _buildTextField(
                 controller: _reorderLevelController,
                 label: 'Reorder Alert',
@@ -1432,6 +1632,36 @@ Future<void> _submitForm() async {
                   if (int.tryParse(v) == null) return 'Enter a valid integer';
                   return null;
                 },
+              ),
+            ),
+            const SizedBox(width: AppDimensions.md),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceVariant.withValues(alpha: 0.3),
+                  borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Variants',
+                      style: AppTypography.labelMedium.copyWith(
+                        color: AppColors.textSecondary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${_variants.where((v) => !v.isArchived).length} active',
+                      style: AppTypography.bodyMedium.copyWith(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -1454,7 +1684,7 @@ Future<void> _submitForm() async {
               const SizedBox(width: AppDimensions.sm),
               Expanded(
                 child: Text(
-                  'Product price and stock are independent of variants. Each variant has its own values.',
+                  'Base stock is separate from variant stocks. Total stock is the sum of base + all active variant stocks.',
                   style: AppTypography.caption.copyWith(
                     color: AppColors.textSecondary,
                   ),
@@ -1467,7 +1697,6 @@ Future<void> _submitForm() async {
     );
   }
 
-  // ─── Image Section (now accepts Widget for preview) ──────────
   Widget _buildImageSection(Widget? imageWidget) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1576,18 +1805,24 @@ Future<void> _submitForm() async {
     );
   }
 
-  // ─── URL Input Dialog ──────────────────────────────────────────
   void _showUrlDialog() {
     final controller = TextEditingController(text: _urlInput ?? '');
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+          borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge),
         ),
         title: Row(
           children: [
-            const Icon(PhosphorIcons.link, color: AppColors.primary),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+              ),
+              child: const Icon(PhosphorIcons.link, color: AppColors.primary, size: AppDimensions.iconMedium),
+            ),
             const SizedBox(width: AppDimensions.sm),
             Text(
               'Paste Image URL',
@@ -1604,12 +1839,13 @@ Future<void> _submitForm() async {
               borderSide: BorderSide.none,
             ),
             filled: true,
-            fillColor: AppColors.borderLight,
+            fillColor: AppColors.surfaceVariant,
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
+            style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
@@ -1621,7 +1857,7 @@ Future<void> _submitForm() async {
                 Navigator.pop(context);
               } else {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Please enter a valid URL')),
+                  const SnackBar(content: Text('Please enter a valid URL'), backgroundColor: AppColors.error),
                 );
               }
             },
@@ -1636,7 +1872,6 @@ Future<void> _submitForm() async {
     );
   }
 
-  // ─── Form Helpers ──────────────────────────────────────────────
   Widget _buildSectionTitle(String title) {
     return Text(
       title,
@@ -1657,7 +1892,7 @@ Future<void> _submitForm() async {
         borderSide: BorderSide.none,
       ),
       filled: true,
-      fillColor: AppColors.borderLight,
+      fillColor: AppColors.surfaceVariant,
       labelStyle: AppTypography.labelMedium.copyWith(
         color: AppColors.textSecondary,
       ),
@@ -1685,7 +1920,7 @@ Future<void> _submitForm() async {
           borderSide: BorderSide.none,
         ),
         filled: true,
-        fillColor: AppColors.borderLight,
+        fillColor: AppColors.surfaceVariant,
         labelStyle: AppTypography.labelMedium.copyWith(
           color: AppColors.textSecondary,
         ),

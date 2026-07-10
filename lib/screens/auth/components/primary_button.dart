@@ -1,16 +1,21 @@
+// lib/screens/auth/components/primary_button.dart
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import '../../../theme/app_colors.dart';
+import '../../../theme/app_dimensions.dart';
+import '../../../theme/app_typography.dart';
 
 class PrimaryButton extends StatefulWidget {
   final VoidCallback? onPressed;
   final bool isLoading;
   final String label;
+  final bool isFullWidth;
 
   const PrimaryButton({
     super.key,
     required this.onPressed,
     this.isLoading = false,
     required this.label,
+    this.isFullWidth = true,
   });
 
   @override
@@ -19,63 +24,74 @@ class PrimaryButton extends StatefulWidget {
 
 class _PrimaryButtonState extends State<PrimaryButton> {
   bool _isHovered = false;
+  bool _isPressed = false;
 
   @override
   Widget build(BuildContext context) {
-    final isDisabled = widget.onPressed == null || widget.isLoading;
+    final bool isDisabled = widget.onPressed == null || widget.isLoading;
+    final ThemeData theme = Theme.of(context);
+
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        height: 52,
-        decoration: BoxDecoration(
-          gradient: isDisabled
-              ? const LinearGradient(
-                  colors: [Color(0xFFCBD5E1), Color(0xFF94A3B8)],
-                )
-              : const LinearGradient(
-                  colors: [Color(0xFF1A2B4C), Color(0xFF2A3F5E)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: _isHovered && !isDisabled
-              ? [
-                  BoxShadow(
-                    color: const Color(0xFF1A2B4C).withValues(alpha: 0.3),
-                    blurRadius: 8,
-                    offset: const Offset(0, 4),
+      child: GestureDetector(
+        onTapDown: (_) => setState(() => _isPressed = true),
+        onTapUp: (_) => setState(() => _isPressed = false),
+        onTapCancel: () => setState(() => _isPressed = false),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          height: 54, // Consider making this theme‑driven if needed.
+          width: widget.isFullWidth ? double.infinity : null,
+          decoration: BoxDecoration(
+            gradient: isDisabled
+                ? LinearGradient(
+                    colors: [
+                      AppColors.textMuted.withValues(alpha: 0.3),
+                      AppColors.textMuted.withValues(alpha: 0.1),
+                    ],
+                  )
+                : LinearGradient(
+                    colors: _isPressed
+                        ? [AppColors.primaryDark, AppColors.primary]
+                        : [AppColors.primary, AppColors.primaryLight],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
                   ),
-                ]
-              : null,
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: widget.onPressed,
-            borderRadius: BorderRadius.circular(12),
-            highlightColor: Colors.transparent,
-            splashColor: Colors.white.withValues(alpha: 0.1),
-            child: Center(
-              child: widget.isLoading
-                  ? const SizedBox(
-                      height: 24,
-                      width: 24,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        color: Colors.white,
-                      ),
-                    )
-                  : Text(
-                      widget.label,
-                      style: GoogleFonts.inter(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                        letterSpacing: 0.5,
-                      ),
+            borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+            boxShadow: _isHovered && !isDisabled && !_isPressed
+                ? [
+                    BoxShadow(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.35),
+                      blurRadius: 16,
+                      offset: const Offset(0, 8),
                     ),
+                  ]
+                : null,
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: widget.onPressed,
+              borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+              highlightColor: Colors.transparent,
+              splashColor: Colors.white.withValues(alpha: 0.15),
+              child: Center(
+                child: widget.isLoading
+                    ? SizedBox(
+                        height: 26,
+                        width: 26,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.8,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            isDisabled ? AppColors.textMuted : Colors.white,
+                          ),
+                        ),
+                      )
+                    : Text(
+                        widget.label,
+                        style: AppTypography.buttonText,
+                      ),
+              ),
             ),
           ),
         ),

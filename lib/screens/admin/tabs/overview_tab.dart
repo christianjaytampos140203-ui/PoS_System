@@ -1,8 +1,11 @@
+// lib/screens/admin/tabs/overview_tab.dart
 import 'package:flutter/material.dart';
+import 'package:flutter_animate/flutter_animate.dart' hide ShimmerEffect;
 import 'package:provider/provider.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import 'package:intl/intl.dart';
+import 'package:skeletonizer/skeletonizer.dart';
 
 // Theme
 import '../../../theme/app_colors.dart';
@@ -29,19 +32,43 @@ class OverviewTab extends StatefulWidget {
 class _OverviewTabState extends State<OverviewTab> {
   final StockMovementService _stockService = StockMovementService();
   List<StockMovement> _recentMovements = [];
+  bool _isInitialized = false;
+
+  // ─── Chart color palette ──────────────────────────────────────────
+  static const List<Color> _categoryColors = [
+    Color(0xFF3B82F6),
+    Color(0xFF8B5CF6),
+    Color(0xFFF97316),
+    Color(0xFF22C55E),
+    Color(0xFFEF4444),
+    Color(0xFFF59E0B),
+    Color(0xFF06B6D4),
+    Color(0xFFEC4899),
+  ];
+
+  static const List<Color> _paymentColors = [
+    AppColors.success,
+    AppColors.info,
+    AppColors.warning,
+  ];
 
   @override
   void initState() {
     super.initState();
-    _loadRecentMovements();
+    if (!_isInitialized) {
+      _isInitialized = true;
+      _loadRecentMovements();
+    }
   }
 
   Future<void> _loadRecentMovements() async {
     try {
       final movements = await _stockService.fetchStockMovements();
-      setState(() {
-        _recentMovements = movements.take(5).toList();
-      });
+      if (mounted) {
+        setState(() {
+          _recentMovements = movements.take(5).toList();
+        });
+      }
     } catch (_) {
       // ignore
     }
@@ -53,9 +80,9 @@ class _OverviewTabState extends State<OverviewTab> {
     CategoryProvider categoryProvider,
   ) async {
     await Future.wait([
-      productProvider.loadProducts(includeArchived: false),
+      productProvider.loadProducts(includeArchived: false, forceRefresh: true),
       salesProvider.refreshSales(),
-      categoryProvider.loadCategories(),
+      categoryProvider.loadCategories(forceRefresh: true),
       _loadRecentMovements(),
     ]);
   }
@@ -67,9 +94,9 @@ class _OverviewTabState extends State<OverviewTab> {
     final salesProvider = Provider.of<SalesProvider>(context);
     final categoryProvider = Provider.of<CategoryProvider>(context);
 
-    if (productProvider.isLoading || salesProvider.isLoading || categoryProvider.isLoading) {
-      return const Center(child: CircularProgressIndicator());
-    }
+    final isLoading = productProvider.isLoading ||
+        salesProvider.isLoading ||
+        categoryProvider.isLoading;
 
     final user = authProvider.user;
     final userEmail = user?.email;
@@ -78,12 +105,11 @@ class _OverviewTabState extends State<OverviewTab> {
     // ─── Metrics ──────────────────────────────────────────────────────
     final totalProducts = productProvider.products.length;
 
-    // ─── CORRECTED: Compute low stock & out of stock using same logic as Products tab ──
     final activeProducts = productProvider.products.where((p) => !p.isArchived).toList();
     int lowStockCount = 0;
     int outOfStockCount = 0;
     for (final product in activeProducts) {
-      final totalStock = product.totalStock; // handles variants (sum of variant stocks)
+      final totalStock = product.totalStock;
       if (totalStock <= 0) {
         outOfStockCount++;
       } else if (totalStock <= product.reorderLevel) {
@@ -136,22 +162,11 @@ class _OverviewTabState extends State<OverviewTab> {
       daySales[dayIndex] = total;
     }
 
-    final categoryColors = const [
-      Color(0xFF3B82F6),
-      Color(0xFF8B5CF6),
-      Color(0xFFF97316),
-      Color(0xFF22C55E),
-      Color(0xFFEF4444),
-      Color(0xFFF59E0B),
-      Color(0xFF06B6D4),
-      Color(0xFFEC4899),
-    ];
-
     final pieData = categoryMap.entries
         .map((e) => PieChartSectionData(
               value: e.value.toDouble(),
               title: '${e.value}',
-              color: categoryColors[categoryMap.keys.toList().indexOf(e.key) % categoryColors.length],
+              color: _categoryColors[categoryMap.keys.toList().indexOf(e.key) % _categoryColors.length],
               radius: 40,
               titleStyle: AppTypography.labelSmall.copyWith(
                 fontSize: 11,
@@ -161,16 +176,11 @@ class _OverviewTabState extends State<OverviewTab> {
             ))
         .toList();
 
-    final paymentColors = [
-      AppColors.success,
-      AppColors.info,
-      AppColors.warning,
-    ];
     final paymentPieData = paymentMap.entries
         .map((e) => PieChartSectionData(
               value: e.value.toDouble(),
               title: '${e.value}',
-              color: paymentColors[paymentMap.keys.toList().indexOf(e.key) % paymentColors.length],
+              color: _paymentColors[paymentMap.keys.toList().indexOf(e.key) % _paymentColors.length],
               radius: 35,
               titleStyle: AppTypography.labelSmall.copyWith(
                 fontSize: 10,
@@ -212,162 +222,197 @@ class _OverviewTabState extends State<OverviewTab> {
 
     final screenWidth = MediaQuery.of(context).size.width;
     final isSmallScreen = screenWidth < 700;
-    final padding = isSmallScreen ? AppDimensions.sm : AppDimensions.md;
+    final padding = AppDimensions.responsivePadding(context);
 
     return RefreshIndicator(
       onRefresh: () => _refreshAllData(productProvider, salesProvider, categoryProvider),
       color: AppColors.primary,
       child: SingleChildScrollView(
-        padding: EdgeInsets.all(padding),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // ─── Header ──────────────────────────────────────────────
-            _buildHeader(
-              displayName,
-              isSmallScreen,
-              onRefresh: () => _refreshAllData(productProvider, salesProvider, categoryProvider),
-            ),
-            const SizedBox(height: AppDimensions.lg),
-
-            // ─── Metric Cards ────────────────────────────────────────
-            _buildMetricCards(
-              totalProducts,
-              lowStockCount,
-              outOfStockCount,
-              inventoryHealth,
-              todaySales,
-              totalRevenue,
-              isSmallScreen,
-            ),
-            const SizedBox(height: AppDimensions.lg),
-
-            // ─── Charts Row 1 ────────────────────────────────────────
-            isSmallScreen
-                ? Column(
-                    children: [
-                      _buildSalesChart(salesData, isSmallScreen),
-                      const SizedBox(height: AppDimensions.md),
-                      _buildCategoryPieChart(pieData, categoryMap, isSmallScreen),
-                    ],
-                  )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        flex: 2,
-                        child: _buildSalesChart(salesData, isSmallScreen),
-                      ),
-                      const SizedBox(width: AppDimensions.md),
-                      Expanded(
-                        flex: 1,
-                        child: _buildCategoryPieChart(pieData, categoryMap, isSmallScreen),
-                      ),
-                    ],
-                  ),
-            const SizedBox(height: AppDimensions.lg),
-
-            // ─── Charts Row 2 ────────────────────────────────────────
-            isSmallScreen
-                ? Column(
-                    children: [
-                      _buildSalesByDayBarChart(dayNames, daySales, isSmallScreen),
-                      const SizedBox(height: AppDimensions.md),
-                      _buildPaymentMethodPieChart(paymentPieData, paymentMap, isSmallScreen),
-                    ],
-                  )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        flex: 2,
-                        child: _buildSalesByDayBarChart(dayNames, daySales, isSmallScreen),
-                      ),
-                      const SizedBox(width: AppDimensions.md),
-                      Expanded(
-                        flex: 1,
-                        child: _buildPaymentMethodPieChart(paymentPieData, paymentMap, isSmallScreen),
-                      ),
-                    ],
-                  ),
-            const SizedBox(height: AppDimensions.lg),
-
-            // ─── Recent Events ──────────────────────────────────────
-            _buildRecentEvents(recentEvents, isSmallScreen),
-            const SizedBox(height: AppDimensions.lg),
-
-            // ─── Quick Actions ──────────────────────────────────────
-            _buildQuickActions(isSmallScreen),
-            const SizedBox(height: AppDimensions.lg),
-
-            // ─── Help Center ────────────────────────────────────────
-            _buildHelpCenter(isSmallScreen),
-          ],
+        padding: padding,
+        child: Skeletonizer(
+          enabled: isLoading,
+          ignoreContainers: true,
+          effect: ShimmerEffect(
+            baseColor: AppColors.surfaceVariant,
+            highlightColor: AppColors.surface,
+          ),
+          child: _buildContent(
+            displayName: displayName,
+            isSmallScreen: isSmallScreen,
+            totalProducts: totalProducts,
+            lowStockCount: lowStockCount,
+            outOfStockCount: outOfStockCount,
+            inventoryHealth: inventoryHealth,
+            todaySales: todaySales,
+            totalRevenue: totalRevenue,
+            salesData: salesData,
+            pieData: pieData,
+            categoryMap: categoryMap,
+            dayNames: dayNames,
+            daySales: daySales,
+            paymentPieData: paymentPieData,
+            paymentMap: paymentMap,
+            recentEvents: recentEvents,
+            isLoading: isLoading,
+            onRefresh: () => _refreshAllData(productProvider, salesProvider, categoryProvider),
+          ),
         ),
       ),
     );
   }
 
+  Widget _buildContent({
+    required String displayName,
+    required bool isSmallScreen,
+    required int totalProducts,
+    required int lowStockCount,
+    required int outOfStockCount,
+    required int inventoryHealth,
+    required double todaySales,
+    required double totalRevenue,
+    required List<Map<String, dynamic>> salesData,
+    required List<PieChartSectionData> pieData,
+    required Map<String, int> categoryMap,
+    required List<String> dayNames,
+    required List<double> daySales,
+    required List<PieChartSectionData> paymentPieData,
+    required Map<String, int> paymentMap,
+    required List<Map<String, dynamic>> recentEvents,
+    required bool isLoading,
+    required VoidCallback onRefresh,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // ─── Header ──────────────────────────────────────────────
+        _buildHeader(
+          displayName,
+          isSmallScreen,
+          onRefresh: onRefresh,
+        ).animate().fadeIn(duration: 400.ms).slideY(
+          begin: 0.05,
+          end: 0,
+          curve: Curves.easeOutCubic,
+        ),
+        const SizedBox(height: AppDimensions.lg),
+
+        // ─── Metric Cards ────────────────────────────────────────
+        _buildMetricCards(
+          totalProducts,
+          lowStockCount,
+          outOfStockCount,
+          inventoryHealth,
+          todaySales,
+          totalRevenue,
+          isSmallScreen,
+          isLoading,
+        ),
+        const SizedBox(height: AppDimensions.lg),
+
+        // ─── Charts Row 1 ────────────────────────────────────────
+        _buildChartsRow1(
+          salesData,
+          pieData,
+          categoryMap,
+          isSmallScreen,
+          isLoading,
+        ),
+        const SizedBox(height: AppDimensions.lg),
+
+        // ─── Charts Row 2 ────────────────────────────────────────
+        _buildChartsRow2(
+          dayNames,
+          daySales,
+          paymentPieData,
+          paymentMap,
+          isSmallScreen,
+          isLoading,
+        ),
+        const SizedBox(height: AppDimensions.lg),
+
+        // ─── Recent Events ──────────────────────────────────────
+        _buildRecentEvents(
+          recentEvents,
+          isSmallScreen,
+          isLoading,
+        ),
+        const SizedBox(height: AppDimensions.lg),
+
+        // ─── Quick Actions ──────────────────────────────────────
+        _buildQuickActions(isSmallScreen),
+        const SizedBox(height: AppDimensions.lg),
+      ],
+    );
+  }
+
   // ─── Header ──────────────────────────────────────────────────────────
   Widget _buildHeader(String displayName, bool isSmall, {required VoidCallback onRefresh}) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Row(
-          children: [
-            const SizedBox(width: AppDimensions.sm),
-            Column(
+    return Container(
+      padding: EdgeInsets.all(isSmall ? AppDimensions.md : AppDimensions.lg),
+      decoration: BoxDecoration(
+        gradient: AppColors.primaryGradient,
+        borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.cardShadow.withValues(alpha: 0.1),
+            blurRadius: 20,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Welcome back, $displayName!',
-                  style: AppTypography.headingMedium.copyWith(
-                    fontSize: isSmall ? 16 : 18,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: -0.3,
+                  style: (isSmall ? AppTypography.headlineSmall : AppTypography.headingMedium).copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
+                const SizedBox(height: 4),
                 Text(
-                  'Here\'s what\'s happening with your store today.',
+                  "Here's what's happening with your store today.",
                   style: AppTypography.bodyMedium.copyWith(
-                    fontSize: isSmall ? 12 : 13,
-                    color: AppColors.textSecondary,
+                    fontSize: isSmall ? 12 : 14,
+                    color: Colors.white.withValues(alpha: 0.8),
                   ),
                 ),
               ],
             ),
-          ],
-        ),
-        Row(
-          children: [
-            IconButton(
-              icon: Icon(PhosphorIcons.arrowsClockwise, size: isSmall ? 18 : 24),
-              onPressed: onRefresh,
-              tooltip: 'Refresh data',
-            ),
-            if (!isSmall)
-              const SizedBox(width: AppDimensions.xs),
-            if (!isSmall)
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDimensions.sm,
-                  vertical: AppDimensions.xs,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.borderLight,
-                  borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-                ),
-                child: Text(
-                  'Updated: ${DateFormat('MMM dd, HH:mm').format(DateTime.now())}',
-                  style: AppTypography.caption.copyWith(
-                    fontSize: 10,
-                    color: AppColors.textSecondary,
+          ),
+          Row(
+            children: [
+              IconButton(
+                icon: const Icon(PhosphorIcons.arrowsClockwise, color: Colors.white),
+                onPressed: onRefresh,
+                tooltip: 'Refresh data',
+              ),
+              if (!isSmall)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDimensions.sm,
+                    vertical: AppDimensions.xxs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+                  ),
+                  child: Text(
+                    'Updated: ${DateFormat('MMM dd, HH:mm').format(DateTime.now())}',
+                    style: AppTypography.caption.copyWith(
+                      fontSize: 10,
+                      color: Colors.white70,
+                    ),
                   ),
                 ),
-              ),
-          ],
-        ),
-      ],
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -380,126 +425,134 @@ class _OverviewTabState extends State<OverviewTab> {
     double todaySales,
     double revenue,
     bool isSmall,
+    bool isLoading,
   ) {
-    return ResponsiveGrid(
-      children: [
-        _buildMetricCard(
-          title: 'Total Products',
-          value: '$totalProducts',
-          icon: PhosphorIcons.package,
-          gradient: const LinearGradient(
-            colors: [AppColors.primary, Color(0xFF1E293B)],
-          ),
-          isSmall: isSmall,
-        ),
-        _buildMetricCard(
-          title: 'Low Stock',
-          value: '$lowStock',
-          icon: PhosphorIcons.warning,
-          gradient: lowStock > 0
-              ? LinearGradient(
-                  colors: [AppColors.warning, const Color(0xFFEA580C)],
-                )
-              : LinearGradient(
-                  colors: [AppColors.success, const Color(0xFF16A34A)],
-                ),
-          isSmall: isSmall,
-        ),
-        _buildMetricCard(
-          title: 'Out of Stock',
-          value: '$outOfStock',
-          icon: PhosphorIcons.xCircle,
-          gradient: outOfStock > 0
-              ? LinearGradient(
-                  colors: [AppColors.error, const Color(0xFFDC2626)],
-                )
-              : LinearGradient(
-                  colors: [AppColors.success, const Color(0xFF16A34A)],
-                ),
-          isSmall: isSmall,
-        ),
-        _buildMetricCard(
-          title: 'Inventory Health',
-          value: '$health%',
-          icon: PhosphorIcons.heart,
-          gradient: health > 70
-              ? LinearGradient(
-                  colors: [AppColors.success, const Color(0xFF16A34A)],
-                )
-              : health > 40
-                  ? LinearGradient(
-                      colors: [AppColors.warning, const Color(0xFFEA580C)],
-                    )
-                  : LinearGradient(
-                      colors: [AppColors.error, const Color(0xFFDC2626)],
-                    ),
-          isSmall: isSmall,
-        ),
-        _buildMetricCard(
-          title: "Today's Sales",
-          value: '₱${todaySales.toStringAsFixed(2)}',
-          icon: PhosphorIcons.calendarCheck,
-          gradient: const LinearGradient(
-            colors: [AppColors.info, Color(0xFF2563EB)],
-          ),
-          isSmall: isSmall,
-        ),
-        _buildMetricCard(
-          title: 'Total Revenue',
-          value: '₱${revenue.toStringAsFixed(2)}',
-          icon: PhosphorIcons.coin,
-          gradient: const LinearGradient(
-            colors: [Color(0xFF8B5CF6), Color(0xFF7C3AED)],
-          ),
-          isSmall: isSmall,
-        ),
-      ],
+    final metrics = [
+      _MetricItem(
+        title: 'Total Products',
+        value: '$totalProducts',
+        icon: PhosphorIcons.package,
+        color: AppColors.primary,
+      ),
+      _MetricItem(
+        title: 'Low Stock',
+        value: '$lowStock',
+        icon: PhosphorIcons.warning,
+        color: lowStock > 0 ? AppColors.warning : AppColors.success,
+      ),
+      _MetricItem(
+        title: 'Out of Stock',
+        value: '$outOfStock',
+        icon: PhosphorIcons.xCircle,
+        color: outOfStock > 0 ? AppColors.error : AppColors.success,
+      ),
+      _MetricItem(
+        title: 'Inventory Health',
+        value: '$health%',
+        icon: PhosphorIcons.heart,
+        color: health > 70
+            ? AppColors.success
+            : health > 40
+                ? AppColors.warning
+                : AppColors.error,
+      ),
+      _MetricItem(
+        title: "Today's Sales",
+        value: '₱${todaySales.toStringAsFixed(2)}',
+        icon: PhosphorIcons.calendarCheck,
+        color: AppColors.info,
+      ),
+      _MetricItem(
+        title: 'Total Revenue',
+        value: '₱${revenue.toStringAsFixed(2)}',
+        icon: PhosphorIcons.coin,
+        color: AppColors.primaryLight,
+      ),
+    ];
+
+    return _ResponsiveGrid(
+      crossAxisCount: isSmall ? 2 : 4,
+      spacing: AppDimensions.md,
+      runSpacing: AppDimensions.md,
+      children: metrics.asMap().entries.map((entry) {
+        final index = entry.key;
+        final item = entry.value;
+        return _buildMetricCard(item, isSmall).animate(
+          delay: (50 * index).ms,
+        ).fadeIn(
+          duration: 400.ms,
+          curve: Curves.easeOutCubic,
+        ).slideY(
+          begin: 0.1,
+          end: 0,
+          curve: Curves.easeOutCubic,
+        );
+      }).toList(),
     );
   }
 
-  Widget _buildMetricCard({
-    required String title,
-    required String value,
-    required IconData icon,
-    required Gradient gradient,
-    required bool isSmall,
-  }) {
+  Widget _buildMetricCard(_MetricItem item, bool isSmall) {
     return Card(
-      elevation: AppDimensions.elevationLow,
-      shadowColor: AppColors.cardShadow.withValues(alpha: 0.06),
+      elevation: 0,
+      shadowColor: AppColors.cardShadow.withValues(alpha: 0.04),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+        borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+        side: BorderSide(color: AppColors.border.withValues(alpha: 0.3), width: 1),
       ),
-      child: Container(
-        decoration: BoxDecoration(
-          gradient: gradient,
-          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-        ),
-        padding: EdgeInsets.symmetric(
-          horizontal: isSmall ? AppDimensions.sm : AppDimensions.md,
-          vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
-        ),
+      child: Padding(
+        padding: EdgeInsets.all(isSmall ? AppDimensions.sm : AppDimensions.md),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, color: Colors.white.withValues(alpha: 0.8), size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
-            const SizedBox(height: AppDimensions.sm),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: item.color.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    item.icon,
+                    size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                    color: item.color,
+                  ),
+                ),
+                const Spacer(),
+                if (item.title == 'Inventory Health')
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: item.color.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      'Good',
+                      style: AppTypography.labelSmall.copyWith(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w600,
+                        color: item.color,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
             Text(
-              value,
-              style: AppTypography.headingMedium.copyWith(
-                fontSize: isSmall ? 18 : 22,
+              item.value,
+              style: (isSmall ? AppTypography.displaySmall : AppTypography.headingMedium).copyWith(
                 fontWeight: FontWeight.bold,
-                color: Colors.white,
-                letterSpacing: -0.2,
+                color: AppColors.textPrimary,
+                fontSize: isSmall ? 20 : 24,
               ),
             ),
             const SizedBox(height: 2),
             Text(
-              title,
+              item.title,
               style: AppTypography.labelMedium.copyWith(
                 fontSize: isSmall ? 11 : 12,
                 fontWeight: FontWeight.w500,
-                color: Colors.white.withValues(alpha: 0.7),
+                color: AppColors.textSecondary,
               ),
             ),
           ],
@@ -508,8 +561,111 @@ class _OverviewTabState extends State<OverviewTab> {
     );
   }
 
+  // ─── Charts Row 1 ──────────────────────────────────────────────────
+  Widget _buildChartsRow1(
+    List<Map<String, dynamic>> salesData,
+    List<PieChartSectionData> pieData,
+    Map<String, int> categoryMap,
+    bool isSmall,
+    bool isLoading,
+  ) {
+    if (isSmall) {
+      return Column(
+        children: [
+          _buildSalesChart(salesData, isSmall, isLoading)
+              .animate(delay: 200.ms)
+              .fadeIn(duration: 400.ms)
+              .slideY(begin: 0.05, end: 0, curve: Curves.easeOutCubic),
+          const SizedBox(height: AppDimensions.md),
+          _buildCategoryPieChart(pieData, categoryMap, isSmall, isLoading)
+              .animate(delay: 250.ms)
+              .fadeIn(duration: 400.ms)
+              .slideY(begin: 0.05, end: 0, curve: Curves.easeOutCubic),
+        ],
+      );
+    } else {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 2,
+            child: _buildSalesChart(salesData, isSmall, isLoading)
+                .animate(delay: 200.ms)
+                .fadeIn(duration: 400.ms)
+                .slideY(begin: 0.05, end: 0, curve: Curves.easeOutCubic),
+          ),
+          const SizedBox(width: AppDimensions.md),
+          Expanded(
+            flex: 1,
+            child: _buildCategoryPieChart(pieData, categoryMap, isSmall, isLoading)
+                .animate(delay: 250.ms)
+                .fadeIn(duration: 400.ms)
+                .slideY(begin: 0.05, end: 0, curve: Curves.easeOutCubic),
+          ),
+        ],
+      );
+    }
+  }
+
+  // ─── Charts Row 2 ──────────────────────────────────────────────────
+  Widget _buildChartsRow2(
+    List<String> dayNames,
+    List<double> daySales,
+    List<PieChartSectionData> paymentPieData,
+    Map<String, int> paymentMap,
+    bool isSmall,
+    bool isLoading,
+  ) {
+    if (isSmall) {
+      return Column(
+        children: [
+          _buildSalesByDayBarChart(dayNames, daySales, isSmall, isLoading)
+              .animate(delay: 300.ms)
+              .fadeIn(duration: 400.ms)
+              .slideY(begin: 0.05, end: 0, curve: Curves.easeOutCubic),
+          const SizedBox(height: AppDimensions.md),
+          _buildPaymentMethodPieChart(paymentPieData, paymentMap, isSmall, isLoading)
+              .animate(delay: 350.ms)
+              .fadeIn(duration: 400.ms)
+              .slideY(begin: 0.05, end: 0, curve: Curves.easeOutCubic),
+        ],
+      );
+    } else {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 2,
+            child: _buildSalesByDayBarChart(dayNames, daySales, isSmall, isLoading)
+                .animate(delay: 300.ms)
+                .fadeIn(duration: 400.ms)
+                .slideY(begin: 0.05, end: 0, curve: Curves.easeOutCubic),
+          ),
+          const SizedBox(width: AppDimensions.md),
+          Expanded(
+            flex: 1,
+            child: _buildPaymentMethodPieChart(paymentPieData, paymentMap, isSmall, isLoading)
+                .animate(delay: 350.ms)
+                .fadeIn(duration: 400.ms)
+                .slideY(begin: 0.05, end: 0, curve: Curves.easeOutCubic),
+          ),
+        ],
+      );
+    }
+  }
+
   // ─── Sales Chart (Line) ─────────────────────────────────────────────
-  Widget _buildSalesChart(List<Map<String, dynamic>> salesData, bool isSmall) {
+  Widget _buildSalesChart(List<Map<String, dynamic>> salesData, bool isSmall, bool isLoading) {
+    if (isLoading) {
+      return _buildPlaceholderChartCard(
+        title: 'Sales Overview',
+        subtitle: 'Last 7 days',
+        icon: PhosphorIcons.chartLine,
+        iconColor: AppColors.info,
+        isSmall: isSmall,
+      );
+    }
+
     final spots = salesData.asMap().entries.map((entry) {
       return FlSpot(entry.key.toDouble(), entry.value['sales'] as double);
     }).toList();
@@ -518,193 +674,171 @@ class _OverviewTabState extends State<OverviewTab> {
         ? (salesData.map((e) => e['sales'] as double).reduce((a, b) => a > b ? a : b) + 200.0)
         : 500.0;
 
-    return Card(
-      elevation: AppDimensions.elevationLow,
-      shadowColor: AppColors.cardShadow.withValues(alpha: 0.04),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-        side: BorderSide(color: AppColors.border.withValues(alpha: 0.4), width: 1),
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(isSmall ? AppDimensions.sm : AppDimensions.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(PhosphorIcons.chartLine, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
-                const SizedBox(width: AppDimensions.sm),
-                Text(
-                  'Sales Overview (Last 7 Days)',
-                  style: AppTypography.headingSmall.copyWith(
-                    fontSize: isSmall ? 14 : 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
+    return _ChartCard(
+      title: 'Sales Overview',
+      subtitle: 'Last 7 days',
+      icon: PhosphorIcons.chartLine,
+      iconColor: AppColors.info,
+      isSmall: isSmall,
+      child: SizedBox(
+        height: isSmall ? 120 : 150,
+        child: LineChart(
+          LineChartData(
+            gridData: FlGridData(
+              show: true,
+              drawVerticalLine: false,
+              horizontalInterval: maxY / 4,
+              getDrawingHorizontalLine: (value) {
+                return FlLine(
+                  color: AppColors.border.withValues(alpha: 0.2),
+                  strokeWidth: 1,
+                );
+              },
             ),
-            const SizedBox(height: AppDimensions.md),
-            SizedBox(
-              height: isSmall ? 120 : 150,
-              child: LineChart(
-                LineChartData(
-                  gridData: const FlGridData(show: false),
-                  titlesData: FlTitlesData(
-                    leftTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    topTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    rightTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    bottomTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        getTitlesWidget: (value, meta) {
-                          final index = value.toInt();
-                          if (index >= 0 && index < salesData.length) {
-                            return Text(
-                              salesData[index]['day'],
-                              style: AppTypography.caption.copyWith(
-                                fontSize: isSmall ? 8 : 9,
-                                color: AppColors.textSecondary,
-                              ),
-                            );
-                          }
-                          return const Text('');
-                        },
-                        interval: 1,
-                      ),
-                    ),
-                  ),
-                  borderData: FlBorderData(show: false),
-                  lineBarsData: [
-                    LineChartBarData(
-                      spots: spots,
-                      isCurved: true,
-                      color: AppColors.info,
-                      barWidth: 2,
-                      dotData: const FlDotData(show: false),
-                      belowBarData: BarAreaData(
-                        show: true,
-                        color: AppColors.info.withValues(alpha: 0.15),
-                      ),
-                    ),
-                  ],
-                  minX: 0,
-                  maxX: (salesData.length - 1).toDouble(),
-                  minY: 0,
-                  maxY: maxY,
+            titlesData: FlTitlesData(
+              leftTitles: const AxisTitles(
+                sideTitles: SideTitles(showTitles: false),
+              ),
+              topTitles: const AxisTitles(
+                sideTitles: SideTitles(showTitles: false),
+              ),
+              rightTitles: const AxisTitles(
+                sideTitles: SideTitles(showTitles: false),
+              ),
+              bottomTitles: AxisTitles(
+                sideTitles: SideTitles(
+                  showTitles: true,
+                  getTitlesWidget: (value, meta) {
+                    final index = value.toInt();
+                    if (index >= 0 && index < salesData.length) {
+                      return Text(
+                        salesData[index]['day'],
+                        style: AppTypography.caption.copyWith(
+                          fontSize: isSmall ? 8 : 9,
+                          color: AppColors.textMuted,
+                        ),
+                      );
+                    }
+                    return const Text('');
+                  },
+                  interval: 1,
                 ),
               ),
             ),
-          ],
+            borderData: FlBorderData(show: false),
+            lineBarsData: [
+              LineChartBarData(
+                spots: spots,
+                isCurved: true,
+                color: AppColors.info,
+                barWidth: 3,
+                dotData: const FlDotData(show: false),
+                belowBarData: BarAreaData(
+                  show: true,
+                  color: AppColors.info.withValues(alpha: 0.1),
+                ),
+              ),
+            ],
+            minX: 0,
+            maxX: (salesData.length - 1).toDouble(),
+            minY: 0,
+            maxY: maxY,
+          ),
         ),
       ),
     );
   }
 
   // ─── Category Pie Chart ────────────────────────────────────────────
-  Widget _buildCategoryPieChart(List<PieChartSectionData> pieData, Map<String, int> categoryMap, bool isSmall) {
-    return Card(
-      elevation: AppDimensions.elevationLow,
-      shadowColor: AppColors.cardShadow.withValues(alpha: 0.04),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-        side: BorderSide(color: AppColors.border.withValues(alpha: 0.4), width: 1),
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(isSmall ? AppDimensions.sm : AppDimensions.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(PhosphorIcons.folder, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
-                const SizedBox(width: AppDimensions.sm),
-                Text(
-                  'Category Distribution',
-                  style: AppTypography.headingSmall.copyWith(
-                    fontSize: isSmall ? 14 : 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppDimensions.sm),
-            if (pieData.isNotEmpty)
-              SizedBox(
-                height: isSmall ? 100 : 120,
-                child: PieChart(
-                  PieChartData(
-                    sections: pieData,
-                    sectionsSpace: 1,
-                    centerSpaceRadius: isSmall ? 10 : 15,
-                    startDegreeOffset: -90,
-                  ),
-                ),
-              )
-            else
-              Center(
-                child: Text(
-                  'No categories',
-                  style: AppTypography.bodyMedium.copyWith(
-                    fontSize: isSmall ? 12 : 13,
-                    color: AppColors.textSecondary,
-                  ),
+  Widget _buildCategoryPieChart(List<PieChartSectionData> pieData, Map<String, int> categoryMap, bool isSmall, bool isLoading) {
+    if (isLoading) {
+      return _buildPlaceholderChartCard(
+        title: 'Category Distribution',
+        subtitle: '${categoryMap.length} categories',
+        icon: PhosphorIcons.folder,
+        iconColor: AppColors.primary,
+        isSmall: isSmall,
+      );
+    }
+
+    return _ChartCard(
+      title: 'Category Distribution',
+      subtitle: '${categoryMap.length} categories',
+      icon: PhosphorIcons.folder,
+      iconColor: AppColors.primary,
+      isSmall: isSmall,
+      child: Column(
+        children: [
+          if (pieData.isNotEmpty)
+            SizedBox(
+              height: isSmall ? 100 : 120,
+              child: PieChart(
+                PieChartData(
+                  sections: pieData,
+                  sectionsSpace: 1,
+                  centerSpaceRadius: isSmall ? 10 : 15,
+                  startDegreeOffset: -90,
                 ),
               ),
-            const SizedBox(height: AppDimensions.sm),
-            // Legend
-            Wrap(
-              spacing: 4,
-              runSpacing: 2,
-              children: categoryMap.keys.map((cat) {
-                final index = categoryMap.keys.toList().indexOf(cat);
-                final colors = const [
-                  Color(0xFF3B82F6),
-                  Color(0xFF8B5CF6),
-                  Color(0xFFF97316),
-                  Color(0xFF22C55E),
-                  Color(0xFFEF4444),
-                  Color(0xFFF59E0B),
-                  Color(0xFF06B6D4),
-                  Color(0xFFEC4899),
-                ];
-                final color = colors[index % colors.length];
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: isSmall ? 6 : 8,
-                      height: isSmall ? 6 : 8,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 3),
-                    Text(
-                      cat,
-                      style: AppTypography.labelSmall.copyWith(
-                        fontSize: isSmall ? 9 : 10,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                );
-              }).toList(),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppDimensions.sm),
+              child: Text(
+                'No categories',
+                style: AppTypography.bodyMedium.copyWith(
+                  fontSize: isSmall ? 12 : 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
             ),
-          ],
-        ),
+          const SizedBox(height: AppDimensions.sm),
+          Wrap(
+            spacing: 4,
+            runSpacing: 2,
+            children: categoryMap.keys.map((cat) {
+              final index = categoryMap.keys.toList().indexOf(cat);
+              final color = _categoryColors[index % _categoryColors.length];
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: isSmall ? 6 : 8,
+                    height: isSmall ? 6 : 8,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    cat,
+                    style: AppTypography.caption.copyWith(
+                      fontSize: isSmall ? 9 : 10,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              );
+            }).toList(),
+          ),
+        ],
       ),
     );
   }
 
   // ─── Sales by Day Bar Chart ────────────────────────────────────────
-  Widget _buildSalesByDayBarChart(List<String> dayNames, List<double> daySales, bool isSmall) {
+  Widget _buildSalesByDayBarChart(List<String> dayNames, List<double> daySales, bool isSmall, bool isLoading) {
+    if (isLoading) {
+      return _buildPlaceholderChartCard(
+        title: 'Weekly Sales',
+        subtitle: 'This week',
+        icon: PhosphorIcons.chartBar,
+        iconColor: AppColors.info,
+        isSmall: isSmall,
+      );
+    }
+
     final maxY = daySales.isNotEmpty
         ? daySales.reduce((a, b) => a > b ? a : b) * 1.2 + 50
         : 300.0;
@@ -718,186 +852,192 @@ class _OverviewTabState extends State<OverviewTab> {
             toY: daySales[index],
             color: AppColors.info,
             width: isSmall ? 12 : 16,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
           ),
         ],
       );
     }).toList();
 
-    return Card(
-      elevation: AppDimensions.elevationLow,
-      shadowColor: AppColors.cardShadow.withValues(alpha: 0.04),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-        side: BorderSide(color: AppColors.border.withValues(alpha: 0.4), width: 1),
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(isSmall ? AppDimensions.sm : AppDimensions.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(PhosphorIcons.chartBar, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
-                const SizedBox(width: AppDimensions.sm),
-                Text(
-                  'Sales by Day (This Week)',
-                  style: AppTypography.headingSmall.copyWith(
-                    fontSize: isSmall ? 14 : 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
+    return _ChartCard(
+      title: 'Weekly Sales',
+      subtitle: 'This week',
+      icon: PhosphorIcons.chartBar,
+      iconColor: AppColors.info,
+      isSmall: isSmall,
+      child: SizedBox(
+        height: isSmall ? 120 : 150,
+        child: BarChart(
+          BarChartData(
+            barGroups: barGroups,
+            gridData: FlGridData(
+              show: true,
+              drawVerticalLine: false,
+              horizontalInterval: maxY / 4,
+              getDrawingHorizontalLine: (value) {
+                return FlLine(
+                  color: AppColors.border.withValues(alpha: 0.2),
+                  strokeWidth: 1,
+                );
+              },
             ),
-            const SizedBox(height: AppDimensions.md),
-            SizedBox(
-              height: isSmall ? 120 : 150,
-              child: BarChart(
-                BarChartData(
-                  barGroups: barGroups,
-                  gridData: const FlGridData(show: false),
-                  titlesData: FlTitlesData(
-                    leftTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    topTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    rightTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    bottomTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        getTitlesWidget: (value, meta) {
-                          final index = value.toInt();
-                          if (index >= 0 && index < dayNames.length) {
-                            return Text(
-                              dayNames[index],
-                              style: AppTypography.caption.copyWith(
-                                fontSize: isSmall ? 8 : 9,
-                                color: AppColors.textSecondary,
-                              ),
-                            );
-                          }
-                          return const Text('');
-                        },
-                        interval: 1,
-                      ),
-                    ),
-                  ),
-                  borderData: FlBorderData(show: false),
-                  minY: 0,
-                  maxY: maxY,
+            titlesData: FlTitlesData(
+              leftTitles: const AxisTitles(
+                sideTitles: SideTitles(showTitles: false),
+              ),
+              topTitles: const AxisTitles(
+                sideTitles: SideTitles(showTitles: false),
+              ),
+              rightTitles: const AxisTitles(
+                sideTitles: SideTitles(showTitles: false),
+              ),
+              bottomTitles: AxisTitles(
+                sideTitles: SideTitles(
+                  showTitles: true,
+                  getTitlesWidget: (value, meta) {
+                    final index = value.toInt();
+                    if (index >= 0 && index < dayNames.length) {
+                      return Text(
+                        dayNames[index],
+                        style: AppTypography.caption.copyWith(
+                          fontSize: isSmall ? 8 : 9,
+                          color: AppColors.textMuted,
+                        ),
+                      );
+                    }
+                    return const Text('');
+                  },
+                  interval: 1,
                 ),
               ),
             ),
-          ],
+            borderData: FlBorderData(show: false),
+            minY: 0,
+            maxY: maxY,
+          ),
         ),
       ),
     );
   }
 
   // ─── Payment Method Pie Chart ──────────────────────────────────────
-  Widget _buildPaymentMethodPieChart(List<PieChartSectionData> pieData, Map<String, int> paymentMap, bool isSmall) {
-    return Card(
-      elevation: AppDimensions.elevationLow,
-      shadowColor: AppColors.cardShadow.withValues(alpha: 0.04),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-        side: BorderSide(color: AppColors.border.withValues(alpha: 0.4), width: 1),
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(isSmall ? AppDimensions.sm : AppDimensions.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(PhosphorIcons.creditCard, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
-                const SizedBox(width: AppDimensions.sm),
-                Text(
-                  'Payment Methods',
-                  style: AppTypography.headingSmall.copyWith(
-                    fontSize: isSmall ? 14 : 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppDimensions.sm),
-            if (pieData.isNotEmpty)
-              SizedBox(
-                height: isSmall ? 100 : 120,
-                child: PieChart(
-                  PieChartData(
-                    sections: pieData,
-                    sectionsSpace: 1,
-                    centerSpaceRadius: isSmall ? 10 : 15,
-                    startDegreeOffset: -90,
-                  ),
-                ),
-              )
-            else
-              Center(
-                child: Text(
-                  'No sales yet',
-                  style: AppTypography.bodyMedium.copyWith(
-                    fontSize: isSmall ? 12 : 13,
-                    color: AppColors.textSecondary,
-                  ),
+  Widget _buildPaymentMethodPieChart(List<PieChartSectionData> pieData, Map<String, int> paymentMap, bool isSmall, bool isLoading) {
+    if (isLoading) {
+      return _buildPlaceholderChartCard(
+        title: 'Payment Methods',
+        subtitle: '${paymentMap.length} types',
+        icon: PhosphorIcons.creditCard,
+        iconColor: AppColors.primary,
+        isSmall: isSmall,
+      );
+    }
+
+    return _ChartCard(
+      title: 'Payment Methods',
+      subtitle: '${paymentMap.length} types',
+      icon: PhosphorIcons.creditCard,
+      iconColor: AppColors.primary,
+      isSmall: isSmall,
+      child: Column(
+        children: [
+          if (pieData.isNotEmpty)
+            SizedBox(
+              height: isSmall ? 100 : 120,
+              child: PieChart(
+                PieChartData(
+                  sections: pieData,
+                  sectionsSpace: 1,
+                  centerSpaceRadius: isSmall ? 10 : 15,
+                  startDegreeOffset: -90,
                 ),
               ),
-            const SizedBox(height: AppDimensions.sm),
-            // Legend
-            Wrap(
-              spacing: 4,
-              runSpacing: 2,
-              children: paymentMap.keys.map((method) {
-                final index = paymentMap.keys.toList().indexOf(method);
-                final colors = [
-                  AppColors.success,
-                  AppColors.info,
-                  AppColors.warning,
-                ];
-                final color = colors[index % colors.length];
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: isSmall ? 6 : 8,
-                      height: isSmall ? 6 : 8,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 3),
-                    Text(
-                      method.toUpperCase(),
-                      style: AppTypography.labelSmall.copyWith(
-                        fontSize: isSmall ? 9 : 10,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                );
-              }).toList(),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppDimensions.sm),
+              child: Text(
+                'No sales yet',
+                style: AppTypography.bodyMedium.copyWith(
+                  fontSize: isSmall ? 12 : 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
             ),
-          ],
+          const SizedBox(height: AppDimensions.sm),
+          Wrap(
+            spacing: 4,
+            runSpacing: 2,
+            children: paymentMap.keys.map((method) {
+              final index = paymentMap.keys.toList().indexOf(method);
+              final color = _paymentColors[index % _paymentColors.length];
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: isSmall ? 6 : 8,
+                    height: isSmall ? 6 : 8,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    method.toUpperCase(),
+                    style: AppTypography.caption.copyWith(
+                      fontSize: isSmall ? 9 : 10,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Placeholder Chart Card ────────────────────────────────────────
+  Widget _buildPlaceholderChartCard({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required Color iconColor,
+    required bool isSmall,
+  }) {
+    return _ChartCard(
+      title: title,
+      subtitle: subtitle,
+      icon: icon,
+      iconColor: iconColor,
+      isSmall: isSmall,
+      child: Container(
+        height: isSmall ? 120 : 150,
+        decoration: BoxDecoration(
+          color: AppColors.surfaceVariant.withValues(alpha: 0.3),
+          borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+        ),
+        child: Center(
+          child: Text(
+            'Loading chart...',
+            style: AppTypography.bodyMedium.copyWith(
+              color: AppColors.textMuted,
+              fontSize: isSmall ? 12 : 14,
+            ),
+          ),
         ),
       ),
     );
   }
 
   // ─── Recent Events ──────────────────────────────────────────────────
-  Widget _buildRecentEvents(List<Map<String, dynamic>> events, bool isSmall) {
+  Widget _buildRecentEvents(List<Map<String, dynamic>> events, bool isSmall, bool isLoading) {
     return Card(
-      elevation: AppDimensions.elevationLow,
+      elevation: 0,
       shadowColor: AppColors.cardShadow.withValues(alpha: 0.04),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-        side: BorderSide(color: AppColors.border.withValues(alpha: 0.4), width: 1),
+        side: BorderSide(color: AppColors.border.withValues(alpha: 0.3), width: 1),
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(
@@ -909,19 +1049,29 @@ class _OverviewTabState extends State<OverviewTab> {
           children: [
             Row(
               children: [
-                Icon(PhosphorIcons.clock, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
-                const SizedBox(width: AppDimensions.xs),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    PhosphorIcons.clock,
+                    size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                    color: AppColors.primary,
+                  ),
+                ),
+                const SizedBox(width: AppDimensions.sm),
                 Text(
                   'Recent Activity',
-                  style: AppTypography.headingSmall.copyWith(
-                    fontSize: isSmall ? 14 : 15,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: isSmall
+                      ? AppTypography.titleSmall.copyWith(fontSize: 14, fontWeight: FontWeight.w600)
+                      : AppTypography.headlineSmall,
                 ),
                 const Spacer(),
                 TextButton(
                   onPressed: () {
-                    // Navigate to Sales or Stock tab
+                    // Navigate to Sales or Stock tab - preserved as no-op
                   },
                   style: TextButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm),
@@ -940,7 +1090,7 @@ class _OverviewTabState extends State<OverviewTab> {
               ],
             ),
             const SizedBox(height: AppDimensions.sm),
-            if (events.isEmpty)
+            if (events.isEmpty && !isLoading)
               Center(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: AppDimensions.md),
@@ -953,20 +1103,22 @@ class _OverviewTabState extends State<OverviewTab> {
                 ),
               )
             else
-              ...events.map((event) {
+              ...events.asMap().entries.map((entry) {
+                final index = entry.key;
+                final event = entry.value;
                 return Padding(
                   padding: EdgeInsets.only(bottom: isSmall ? AppDimensions.xs : AppDimensions.sm),
                   child: Row(
                     children: [
                       Container(
-                        padding: const EdgeInsets.all(6),
+                        padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: event['color'].withOpacity(0.15),
+                          color: event['color'].withValues(alpha: 0.12),
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
                           event['icon'],
-                          size: isSmall ? 14 : 16,
+                          size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
                           color: event['color'],
                         ),
                       ),
@@ -1002,6 +1154,15 @@ class _OverviewTabState extends State<OverviewTab> {
                       ),
                     ],
                   ),
+                ).animate(
+                  delay: (50 * index).ms,
+                ).fadeIn(
+                  duration: 300.ms,
+                  curve: Curves.easeOutCubic,
+                ).slideX(
+                  begin: 0.05,
+                  end: 0,
+                  curve: Curves.easeOutCubic,
                 );
               }),
           ],
@@ -1012,12 +1173,47 @@ class _OverviewTabState extends State<OverviewTab> {
 
   // ─── Quick Actions ──────────────────────────────────────────────────
   Widget _buildQuickActions(bool isSmall) {
+    final actions = [
+      _ActionItem(
+        icon: PhosphorIcons.plus,
+        label: 'Add Product',
+        color: AppColors.primary,
+        onTap: () {
+          // Open ProductFormDialog - preserved
+        },
+      ),
+      _ActionItem(
+        icon: PhosphorIcons.receipt,
+        label: 'View Sales',
+        color: AppColors.info,
+        onTap: () {
+          // Navigate to Sales tab - preserved
+        },
+      ),
+      _ActionItem(
+        icon: PhosphorIcons.truck,
+        label: 'Restock',
+        color: AppColors.success,
+        onTap: () {
+          // Navigate to Stock tab - preserved
+        },
+      ),
+      _ActionItem(
+        icon: PhosphorIcons.users,
+        label: 'Manage Users',
+        color: AppColors.primaryLight,
+        onTap: () {
+          // Navigate to Users tab - preserved
+        },
+      ),
+    ];
+
     return Card(
-      elevation: AppDimensions.elevationLow,
+      elevation: 0,
       shadowColor: AppColors.cardShadow.withValues(alpha: 0.04),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-        side: BorderSide(color: AppColors.border.withValues(alpha: 0.4), width: 1),
+        side: BorderSide(color: AppColors.border.withValues(alpha: 0.3), width: 1),
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(
@@ -1027,55 +1223,53 @@ class _OverviewTabState extends State<OverviewTab> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Quick Actions',
-              style: AppTypography.headingSmall.copyWith(
-                fontSize: isSmall ? 14 : 15,
-                fontWeight: FontWeight.w600,
-              ),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    PhosphorIcons.lightning,
+                    size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                    color: AppColors.primary,
+                  ),
+                ),
+                const SizedBox(width: AppDimensions.sm),
+                Text(
+                  'Quick Actions',
+                  style: isSmall
+                      ? AppTypography.titleSmall.copyWith(fontSize: 14, fontWeight: FontWeight.w600)
+                      : AppTypography.headlineSmall,
+                ),
+              ],
             ),
             const SizedBox(height: AppDimensions.md),
             Wrap(
               spacing: AppDimensions.md,
               runSpacing: AppDimensions.sm,
-              children: [
-                _buildActionButton(
-                  icon: PhosphorIcons.plus,
-                  label: 'Add Product',
-                  onTap: () {
-                    // Open ProductFormDialog
-                  },
-                  color: AppColors.primary,
+              children: actions.asMap().entries.map((entry) {
+                final index = entry.key;
+                final action = entry.value;
+                return _buildActionButton(
+                  icon: action.icon,
+                  label: action.label,
+                  onTap: action.onTap,
+                  color: action.color,
                   isSmall: isSmall,
-                ),
-                _buildActionButton(
-                  icon: PhosphorIcons.receipt,
-                  label: 'View Sales',
-                  onTap: () {
-                    // Navigate to Sales tab
-                  },
-                  color: AppColors.info,
-                  isSmall: isSmall,
-                ),
-                _buildActionButton(
-                  icon: PhosphorIcons.truck,
-                  label: 'Restock',
-                  onTap: () {
-                    // Navigate to Stock tab
-                  },
-                  color: AppColors.success,
-                  isSmall: isSmall,
-                ),
-                _buildActionButton(
-                  icon: PhosphorIcons.users,
-                  label: 'Manage Users',
-                  onTap: () {
-                    // Navigate to Users tab
-                  },
-                  color: const Color(0xFF8B5CF6),
-                  isSmall: isSmall,
-                ),
-              ],
+                ).animate(
+                  delay: (50 * index).ms,
+                ).fadeIn(
+                  duration: 350.ms,
+                  curve: Curves.easeOutCubic,
+                ).scale(
+                  begin: const Offset(0.95, 0.95),
+                  end: const Offset(1, 1),
+                  curve: Curves.easeOutCubic,
+                );
+              }).toList(),
             ),
           ],
         ),
@@ -1090,20 +1284,20 @@ class _OverviewTabState extends State<OverviewTab> {
     required Color color,
     required bool isSmall,
   }) {
-    return ElevatedButton.icon(
+    return OutlinedButton.icon(
       onPressed: onTap,
-      icon: Icon(icon, size: isSmall ? 16 : 18),
+      icon: Icon(icon, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium, color: color),
       label: Text(
         label,
         style: AppTypography.labelMedium.copyWith(
           fontSize: isSmall ? 12 : 13,
           fontWeight: FontWeight.w600,
+          color: color,
         ),
       ),
-      style: ElevatedButton.styleFrom(
-        backgroundColor: color,
-        foregroundColor: Colors.white,
-        elevation: 0,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: color,
+        side: BorderSide(color: color.withValues(alpha: 0.3), width: 1.5),
         padding: EdgeInsets.symmetric(
           horizontal: isSmall ? AppDimensions.md : AppDimensions.lg,
           vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
@@ -1114,98 +1308,122 @@ class _OverviewTabState extends State<OverviewTab> {
       ),
     );
   }
+}
 
-  // ─── Help Center ────────────────────────────────────────────────────
-  Widget _buildHelpCenter(bool isSmall) {
-    return Card(
-      elevation: AppDimensions.elevationLow,
-      shadowColor: AppColors.cardShadow.withValues(alpha: 0.04),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-        side: BorderSide(color: AppColors.border.withValues(alpha: 0.4), width: 1),
-      ),
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: isSmall ? AppDimensions.sm : AppDimensions.md,
-          vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
-        ),
-        child: Row(
-          children: [
-            Icon(PhosphorIcons.question, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
-            const SizedBox(width: AppDimensions.sm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Need Help?',
-                    style: AppTypography.bodyMedium.copyWith(
-                      fontSize: isSmall ? 13 : 14,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                  Text(
-                    'Check our documentation or contact support.',
-                    style: AppTypography.bodySmall.copyWith(
-                      fontSize: isSmall ? 11 : 12,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            TextButton(
-              onPressed: () {},
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: Text(
-                'Visit',
-                style: AppTypography.labelMedium.copyWith(
-                  fontSize: isSmall ? 12 : 13,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.info,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+// ─── Helper Models ────────────────────────────────────────────────────
+class _MetricItem {
+  final String title;
+  final String value;
+  final IconData icon;
+  final Color color;
+  const _MetricItem({required this.title, required this.value, required this.icon, required this.color});
+}
+
+class _ActionItem {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+  const _ActionItem({required this.icon, required this.label, required this.color, required this.onTap});
+}
+
+// ─── Responsive Grid ──────────────────────────────────────────────────
+class _ResponsiveGrid extends StatelessWidget {
+  final int crossAxisCount;
+  final double spacing;
+  final double runSpacing;
+  final List<Widget> children;
+  const _ResponsiveGrid({required this.crossAxisCount, required this.spacing, required this.runSpacing, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = (constraints.maxWidth - (crossAxisCount - 1) * spacing) / crossAxisCount;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: runSpacing,
+          children: children.map((child) => SizedBox(width: width, child: child)).toList(),
+        );
+      },
     );
   }
 }
 
-// ─── Responsive Grid ──────────────────────────────────────────────
-class ResponsiveGrid extends StatelessWidget {
-  final List<Widget> children;
-  const ResponsiveGrid({super.key, required this.children});
+// ─── Reusable Chart Card ─────────────────────────────────────────────
+class _ChartCard extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final Color iconColor;
+  final bool isSmall;
+  final Widget child;
+
+  const _ChartCard({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.iconColor,
+    required this.isSmall,
+    required this.child,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.of(context).size.width;
-    int crossAxisCount = 4;
-    if (screenWidth < 1200) crossAxisCount = 4;
-    if (screenWidth < 1000) crossAxisCount = 3;
-    if (screenWidth < 700) crossAxisCount = 2;
-    if (screenWidth < 450) crossAxisCount = 1;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return Wrap(
-          spacing: AppDimensions.md,
-          runSpacing: AppDimensions.md,
-          children: children.map((child) {
-            final width = (constraints.maxWidth - (crossAxisCount - 1) * AppDimensions.md) / crossAxisCount;
-            return SizedBox(
-              width: width,
-              child: child,
-            );
-          }).toList(),
-        );
-      },
+    return Card(
+      elevation: 0,
+      shadowColor: AppColors.cardShadow.withValues(alpha: 0.04),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+        side: BorderSide(color: AppColors.border.withValues(alpha: 0.3), width: 1),
+      ),
+      child: Padding(
+        padding: EdgeInsets.all(isSmall ? AppDimensions.sm : AppDimensions.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: iconColor.withValues(alpha: 0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    icon,
+                    size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                    color: iconColor,
+                  ),
+                ),
+                const SizedBox(width: AppDimensions.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: isSmall
+                            ? AppTypography.titleSmall.copyWith(fontSize: 14, fontWeight: FontWeight.w600)
+                            : AppTypography.headlineSmall,
+                      ),
+                      Text(
+                        subtitle,
+                        style: AppTypography.caption.copyWith(
+                          fontSize: isSmall ? 10 : 11,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppDimensions.md),
+            child,
+          ],
+        ),
+      ),
     );
   }
 }

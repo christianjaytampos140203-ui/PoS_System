@@ -1,6 +1,8 @@
+// lib/screens/admin/tabs/products_tab.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+import 'package:audioplayers/audioplayers.dart';
 
 // Theme imports
 import '../../../theme/app_colors.dart';
@@ -12,59 +14,89 @@ import '../widgets/product_form_dialog.dart';
 import '../widgets/product_detail_dialog.dart';
 import '../widgets/product_full_table.dart';
 import '../../../providers/product_provider.dart';
+import '../../../providers/category_provider.dart';
 import '../../../models/product.dart';
 
 class ProductsTab extends StatefulWidget {
   const ProductsTab({super.key});
 
   @override
-  State<ProductsTab> createState() => _ProductsTabState();
+  State<ProductsTab> createState() => ProductsTabState();
 }
 
-class _ProductsTabState extends State<ProductsTab> {
+class ProductsTabState extends State<ProductsTab> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode(); // NEW: for focus state
   String _stockFilter = 'All';
   bool _showArchived = false;
 
-  // ─── Sorting state ──────────────────────────────────────────────
   String _sortField = 'name';
   bool _sortAscending = true;
+
+  // ─── Audio Player ──────────────────────────────────────────────────
+  late final AudioPlayer _audioPlayer;
+  static const String _soundArchive = 'sounds/archive.mp3';
+  static const String _soundUnarchive = 'sounds/unarchive.mp3';
+
+  // ─── Flag to prevent multiple initial loads ──────────────────────
+  bool _initialLoadDone = false;
 
   @override
   void initState() {
     super.initState();
+    _audioPlayer = AudioPlayer();
+    // Load products after the first frame
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      Provider.of<ProductProvider>(context, listen: false)
-          .loadProducts(includeArchived: true);
+      _refreshProducts();
+      Provider.of<CategoryProvider>(context, listen: false)
+          .loadCategories(forceRefresh: false);
     });
   }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose(); // NEW
+    _audioPlayer.dispose();
     super.dispose();
   }
 
-  // ─── Sorting logic ──────────────────────────────────────────────
+  // ─── Public method to refresh products from parent (AdminDashboard) ──
+  void refreshProducts() {
+    _refreshProducts();
+  }
+
+  // ─── Internal refresh ─────────────────────────────────────────────
+  Future<void> _refreshProducts() async {
+    final provider = Provider.of<ProductProvider>(context, listen: false);
+    await provider.loadProducts(
+      includeArchived: true,
+      forceRefresh: true,
+    );
+    // The provider should call notifyListeners() – the UI will rebuild.
+  }
+
+  // ─── Play sound (safe) ──────────────────────────────────────────
+  Future<void> _playSound(String assetPath) async {
+    try {
+      await _audioPlayer.play(AssetSource(assetPath));
+    } catch (e) {
+      debugPrint('⚠️ Failed to play sound $assetPath: $e');
+    }
+  }
+
   List<Product> _sortProducts(List<Product> products) {
     final sorted = List<Product>.from(products);
     final ascending = _sortAscending;
-
     switch (_sortField) {
       case 'name':
-        sorted.sort((a, b) => ascending
-            ? a.name.compareTo(b.name)
-            : b.name.compareTo(a.name));
+        sorted.sort((a, b) => ascending ? a.name.compareTo(b.name) : b.name.compareTo(a.name));
         break;
       case 'price':
-        sorted.sort((a, b) => ascending
-            ? a.price.compareTo(b.price)
-            : b.price.compareTo(a.price));
+        sorted.sort((a, b) => ascending ? a.price.compareTo(b.price) : b.price.compareTo(a.price));
         break;
       case 'stock':
-        sorted.sort((a, b) => ascending
-            ? a.totalStock.compareTo(b.totalStock)
-            : b.totalStock.compareTo(a.totalStock));
+        sorted.sort((a, b) => ascending ? a.totalStock.compareTo(b.totalStock) : b.totalStock.compareTo(a.totalStock));
         break;
       default:
         break;
@@ -72,11 +104,10 @@ class _ProductsTabState extends State<ProductsTab> {
     return sorted;
   }
 
-  // ─── Stock status helper ──────────────────────────────────────
   (String label, Color color, IconData icon) _getStockStatus(Product product) {
     final stock = product.totalStock;
     if (product.isArchived) {
-      return ('Archived', Colors.grey, PhosphorIcons.archive);
+      return ('Archived', AppColors.textMuted, PhosphorIcons.archive);
     } else if (stock <= 0) {
       return ('Out of Stock', AppColors.error, PhosphorIcons.xCircle);
     } else if (stock <= product.reorderLevel) {
@@ -86,324 +117,385 @@ class _ProductsTabState extends State<ProductsTab> {
     }
   }
 
+  bool _isCategoryArchived(String categoryName, CategoryProvider categoryProvider) {
+    try {
+      final cat = categoryProvider.categories.firstWhere((c) => c.name == categoryName);
+      return cat.isArchived;
+    } catch (_) {
+      return false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final productProvider = Provider.of<ProductProvider>(context);
-    final allProducts = productProvider.products;
+    // Use Consumer to rebuild when ProductProvider notifies listeners
+    return Consumer<ProductProvider>(
+      builder: (context, productProvider, child) {
+        final categoryProvider = Provider.of<CategoryProvider>(context);
+        final allProducts = productProvider.products;
 
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isSmall = screenWidth < 600;
-    final isMedium = screenWidth >= 600 && screenWidth < 900;
-    final padding = isSmall ? AppDimensions.md : AppDimensions.lg;
-    final titleFontSize = isSmall ? 18.0 : (isMedium ? 20.0 : 24.0);
-    final summaryCardFontSize = isSmall ? 14.0 : 18.0;
+        final screenWidth = MediaQuery.of(context).size.width;
+        final isSmall = screenWidth < AppDimensions.breakpointMobile;
+        final isMedium = screenWidth >= AppDimensions.breakpointMobile &&
+            screenWidth < AppDimensions.breakpointTablet;
+        final padding = AppDimensions.responsivePadding(context);
 
-    // ─── Filter and sort products ──────────────────────────────
-    List<Product> filteredProducts = allProducts.where((p) {
-      // 1. Archived filter
-      if (_showArchived) {
-        if (!p.isArchived) return false;
-      } else {
-        if (p.isArchived) return false;
-      }
+        List<Product> filteredProducts = allProducts.where((p) {
+          if (_showArchived) {
+            if (!p.isArchived) return false;
+          } else {
+            if (p.isArchived) return false;
+          }
+          if (_stockFilter == 'All') {
+            // keep all
+          } else if (_stockFilter == 'In Stock') {
+            if (!(p.totalStock > p.reorderLevel && p.totalStock > 0)) return false;
+          } else if (_stockFilter == 'Low Stock') {
+            if (!(p.totalStock <= p.reorderLevel && p.totalStock > 0)) return false;
+          } else if (_stockFilter == 'Out of Stock') {
+            if (!(p.totalStock <= 0)) return false;
+          }
+          final query = _searchController.text.trim().toLowerCase();
+          if (query.isNotEmpty) {
+            final nameMatch = p.name.toLowerCase().contains(query);
+            final categoryMatch = (p.category?.toLowerCase().contains(query) ?? false);
+            final barcodeMatch = (p.barcode?.toLowerCase().contains(query) ?? false);
+            if (!nameMatch && !categoryMatch && !barcodeMatch) return false;
+          }
+          return true;
+        }).toList();
 
-      // 2. Stock filter – using totalStock (includes variants)
-      if (_stockFilter == 'All') {
-        // keep all
-      } else if (_stockFilter == 'In Stock') {
-        if (!(p.totalStock > p.reorderLevel && p.totalStock > 0)) return false;
-      } else if (_stockFilter == 'Low Stock') {
-        if (!(p.totalStock <= p.reorderLevel && p.totalStock > 0)) return false;
-      } else if (_stockFilter == 'Out of Stock') {
-        if (!(p.totalStock <= 0)) return false;
-      }
+        final sortedProducts = _sortProducts(filteredProducts);
 
-      // 3. Search filter – searches name, category, and barcode
-      final query = _searchController.text.trim().toLowerCase();
-      if (query.isNotEmpty) {
-        final nameMatch = p.name.toLowerCase().contains(query);
-        final categoryMatch = (p.category?.toLowerCase().contains(query) ?? false);
-        final barcodeMatch = (p.barcode?.toLowerCase().contains(query) ?? false);
-        if (!nameMatch && !categoryMatch && !barcodeMatch) {
-          return false;
+        final activeProducts = allProducts.where((p) => !p.isArchived).toList();
+        final totalProducts = activeProducts.length;
+        int lowStockCount = 0;
+        int outOfStockCount = 0;
+        double totalInventoryValue = 0.0;
+        for (final product in activeProducts) {
+          if (product.totalStock <= 0) {
+            outOfStockCount++;
+          } else if (product.isLowStock) {
+            lowStockCount++;
+          }
+          totalInventoryValue += product.price * product.totalStock;
         }
-      }
 
-      return true;
-    }).toList();
-
-    final sortedProducts = _sortProducts(filteredProducts);
-
-    // ─── Summary stats ──────────────────────────────────────────
-    final activeProducts = allProducts.where((p) => !p.isArchived).toList();
-    final totalProducts = activeProducts.length;
-
-    int lowStockCount = 0;
-    int outOfStockCount = 0;
-    double totalInventoryValue = 0.0;
-
-    for (final product in activeProducts) {
-      if (product.totalStock <= 0) {
-        outOfStockCount++;
-      } else if (product.isLowStock) {
-        lowStockCount++;
-      }
-      totalInventoryValue += product.price * product.totalStock;
-    }
-
-    return Padding(
-      padding: EdgeInsets.all(padding),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // ─── Header ──────────────────────────────────────────────
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        return Padding(
+          padding: padding,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    PhosphorIcons.package,
-                    size: isSmall ? AppDimensions.iconMedium : AppDimensions.iconLarge,
-                    color: AppColors.textPrimary.withValues(alpha: 0.7),
-                  ),
-                  const SizedBox(width: AppDimensions.sm),
-                  Text(
-                    'Product Management',
-                    style: AppTypography.headingLarge.copyWith(
-                      fontSize: titleFontSize,
-                    ),
-                  ),
-                ],
-              ),
-              Row(
-                children: [
-                  IconButton(
-                    icon: Icon(
-                      PhosphorIcons.arrowsOut,
-                      size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
-                    ),
-                    color: AppColors.textSecondary,
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ProductFullTable(products: allProducts),
-                        ),
-                      );
-                    },
-                    tooltip: 'View Full Table',
-                  ),
-                  if (!isSmall) const SizedBox(width: AppDimensions.md),
-                  ElevatedButton.icon(
-                    onPressed: () => _showProductForm(context, null),
-                    icon: Icon(
-                      PhosphorIcons.plus,
-                      size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
-                    ),
-                    label: isSmall ? const Text('Add') : const Text('Add Product'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      elevation: AppDimensions.elevationLow,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: isSmall ? AppDimensions.sm : AppDimensions.lg,
-                        vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-                      ),
-                      textStyle: AppTypography.buttonText.copyWith(
-                        fontSize: isSmall ? 12 : 14,
-                      ),
-                    ),
-                  ),
-                ],
+              // ─── Header ──────────────────────────────────────────────
+              _buildHeader(isSmall, allProducts),
+              const SizedBox(height: AppDimensions.lg),
+
+              // ─── Summary Cards ──────────────────────────────────────
+              _buildSummaryRow(totalProducts, lowStockCount, outOfStockCount, totalInventoryValue, isSmall),
+              const SizedBox(height: AppDimensions.lg),
+
+              // ─── Search, Filter & Show Archived ──────────────────────
+              _buildSearchFilterBar(isSmall),
+              const SizedBox(height: AppDimensions.md),
+
+              // ─── Sorting Controls ──────────────────────────────────
+              _buildSortControls(isSmall),
+              const SizedBox(height: AppDimensions.sm),
+
+              // ─── Product List ──────────────────────────────────────────
+              Expanded(
+                child: productProvider.isLoading
+                    ? const Center(child: CircularProgressIndicator())
+                    : sortedProducts.isEmpty
+                        ? _buildEmptyState(isSmall) // UPDATED: pass isSmall
+                        : Container(
+                            decoration: BoxDecoration(
+                              border: Border.all(color: AppColors.border, width: 1),
+                              borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+                              color: AppColors.surface,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: AppColors.cardShadow.withValues(alpha: 0.04),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+                              child: _buildProductList(sortedProducts, isSmall, categoryProvider),
+                            ),
+                          ),
               ),
             ],
           ),
-          const SizedBox(height: AppDimensions.lg),
+        );
+      },
+    );
+  }
 
-          // ─── Summary Cards ──────────────────────────────────────
-          Wrap(
-            spacing: AppDimensions.md,
-            runSpacing: AppDimensions.md,
-            children: [
-              _buildSummaryCard(
-                'Total Products',
-                '$totalProducts',
+  // ─── Header ──────────────────────────────────────────────────────────
+  Widget _buildHeader(bool isSmall, List<Product> products) {
+    final titleFontSize = isSmall ? 18.0 : 24.0;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: AppColors.primaryGradient,
+              ),
+              child: Icon(
                 PhosphorIcons.package,
-                isSmall,
-                summaryCardFontSize,
+                size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                color: AppColors.textLight,
               ),
-              _buildSummaryCard(
-                'Low Stock',
-                '$lowStockCount',
-                PhosphorIcons.warning,
-                isSmall,
-                summaryCardFontSize,
-                color: lowStockCount > 0 ? AppColors.warning : AppColors.success,
-              ),
-              _buildSummaryCard(
-                'Out of Stock',
-                '$outOfStockCount',
-                PhosphorIcons.xCircle,
-                isSmall,
-                summaryCardFontSize,
-                color: outOfStockCount > 0 ? AppColors.error : AppColors.success,
-              ),
-              _buildSummaryCard(
-                'Inventory Value',
-                '₱${totalInventoryValue.toStringAsFixed(2)}',
-                PhosphorIcons.storefront,
-                isSmall,
-                summaryCardFontSize,
-              ),
-            ],
-          ),
-          const SizedBox(height: AppDimensions.lg),
-
-          // ─── Search, Filter & Show Archived ──────────────────────
-          Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: isSmall ? AppDimensions.sm : AppDimensions.md,
-              vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
             ),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-              border: Border.all(color: AppColors.border),
+            const SizedBox(width: AppDimensions.sm),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Product Management',
+                  style: AppTypography.headingLarge.copyWith(
+                    fontSize: titleFontSize,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                Text(
+                  'Manage your inventory and product details',
+                  style: AppTypography.bodyMedium.copyWith(
+                    fontSize: isSmall ? 12 : 14,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
             ),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final isNarrow = constraints.maxWidth < 700;
-                if (isNarrow) {
-                  return Column(
-                    children: [
-                      Container(
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          color: AppColors.borderLight,
-                          borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-                        ),
-                        child: _buildSearchField(isSmall),
-                      ),
-                      const SizedBox(height: AppDimensions.sm),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _buildStockFilterDropdown(isSmall),
-                          ),
-                          const SizedBox(width: AppDimensions.md),
-                          Expanded(
-                            child: _buildArchivedSwitch(isSmall),
-                          ),
-                        ],
-                      ),
-                    ],
-                  );
-                }
-                return Row(
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: AppColors.borderLight,
-                          borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-                        ),
-                        child: _buildSearchField(isSmall),
-                      ),
-                    ),
-                    const SizedBox(width: AppDimensions.md),
-                    _buildStockFilterDropdown(isSmall),
-                    const SizedBox(width: AppDimensions.md),
-                    _buildArchivedSwitch(isSmall),
-                  ],
+          ],
+        ),
+        Row(
+          children: [
+            IconButton(
+              icon: Icon(
+                PhosphorIcons.arrowsOut,
+                size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                color: AppColors.textSecondary,
+              ),
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ProductFullTable(products: products),
+                  ),
                 );
               },
+              tooltip: 'View Full Table',
             ),
-          ),
-          const SizedBox(height: AppDimensions.md),
-
-          // ─── Sorting Controls ──────────────────────────────────
-          Row(
-            children: [
-              Text(
-                'Sort by:',
-                style: AppTypography.labelMedium.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textSecondary,
+            if (!isSmall) const SizedBox(width: AppDimensions.md),
+            ElevatedButton.icon(
+              onPressed: () => _showProductForm(context, null),
+              icon: Icon(
+                PhosphorIcons.plus,
+                size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                color: AppColors.textLight,
+              ),
+              label: isSmall ? const Text('Add') : const Text('Add Product'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: AppColors.textLight,
+                elevation: AppDimensions.elevationLow,
+                padding: EdgeInsets.symmetric(
+                  horizontal: isSmall ? AppDimensions.sm : AppDimensions.lg,
+                  vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                ),
+                textStyle: AppTypography.buttonText.copyWith(
                   fontSize: isSmall ? 12 : 14,
                 ),
               ),
-              const SizedBox(width: AppDimensions.sm),
-              DropdownButton<String>(
-                value: _sortField,
-                items: const [
-                  DropdownMenuItem(value: 'name', child: Text('Name')),
-                  DropdownMenuItem(value: 'price', child: Text('Price')),
-                  DropdownMenuItem(value: 'stock', child: Text('Stock')),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ─── Summary Row ─────────────────────────────────────────────────
+  Widget _buildSummaryRow(
+    int totalProducts,
+    int lowStock,
+    int outOfStock,
+    double inventoryValue,
+    bool isSmall,
+  ) {
+    final items = [
+      _SummaryItem(
+        title: 'Total Products',
+        value: '$totalProducts',
+        icon: PhosphorIcons.package,
+        gradient: AppColors.primaryGradient,
+      ),
+      _SummaryItem(
+        title: 'Low Stock',
+        value: '$lowStock',
+        icon: PhosphorIcons.warning,
+        gradient: lowStock > 0 ? AppColors.warningGradient : AppColors.successGradient,
+      ),
+      _SummaryItem(
+        title: 'Out of Stock',
+        value: '$outOfStock',
+        icon: PhosphorIcons.xCircle,
+        gradient: outOfStock > 0 ? AppColors.errorGradient : AppColors.successGradient,
+      ),
+      _SummaryItem(
+        title: 'Inventory Value',
+        value: '₱${inventoryValue.toStringAsFixed(2)}',
+        icon: PhosphorIcons.storefront,
+        gradient: AppColors.purpleGradient,
+      ),
+    ];
+
+    return _ResponsiveSummaryGrid(
+      children: items.map((item) => _buildSummaryCard(item, isSmall)).toList(),
+    );
+  }
+
+  Widget _buildSummaryCard(_SummaryItem item, bool isSmall) {
+    return Card(
+      elevation: AppDimensions.elevationLow,
+      shadowColor: AppColors.cardShadow.withValues(alpha: 0.06),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: item.gradient,
+          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+        ),
+        padding: EdgeInsets.symmetric(
+          vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
+          horizontal: isSmall ? AppDimensions.sm : AppDimensions.md,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              item.icon,
+              size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+              color: AppColors.textLight.withValues(alpha: 0.8),
+            ),
+            const SizedBox(width: AppDimensions.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.title,
+                    style: AppTypography.labelMedium.copyWith(
+                      color: AppColors.textLight.withValues(alpha: 0.7),
+                      fontSize: isSmall ? 10 : 12,
+                    ),
+                  ),
+                  Text(
+                    item.value,
+                    style: AppTypography.headingSmall.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textLight,
+                      fontSize: isSmall ? 14 : 20,
+                    ),
+                  ),
                 ],
-                onChanged: (value) => setState(() => _sortField = value!),
-                style: AppTypography.bodyMedium.copyWith(
-                  color: AppColors.textPrimary,
-                  fontSize: isSmall ? 12 : 14,
-                ),
-                underline: Container(),
-                padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm),
-                dropdownColor: AppColors.surface,
-                elevation: AppDimensions.elevationLow.toInt(),
-                borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
               ),
-              const SizedBox(width: AppDimensions.sm),
-              IconButton(
-                icon: Icon(
-                  _sortAscending ? PhosphorIcons.arrowUp : PhosphorIcons.arrowDown,
-                  size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
-                ),
-                color: AppColors.textSecondary,
-                onPressed: () => setState(() => _sortAscending = !_sortAscending),
-                tooltip: _sortAscending ? 'Ascending' : 'Descending',
-              ),
-            ],
-          ),
-          const SizedBox(height: AppDimensions.sm),
-
-          // ─── Product List ──────────────────────────────────────────
-          Expanded(
-            child: productProvider.isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : sortedProducts.isEmpty
-                    ? _buildEmptyState()
-                    : Container(
-                        decoration: BoxDecoration(
-                          border: Border.all(color: AppColors.border, width: 1),
-                          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-                          color: AppColors.surface,
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppColors.cardShadow.withValues(alpha: 0.04),
-                              blurRadius: 12,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-                          child: _buildMinimalProductList(sortedProducts, isSmall),
-                        ),
-                      ),
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  // ─── Search Field ──────────────────────────────────────────────
+  // ─── Search & Filter Bar ─────────────────────────────────────────
+  Widget _buildSearchFilterBar(bool isSmall) {
+    final bool hasFocus = _searchFocusNode.hasFocus;
+
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSmall ? AppDimensions.sm : AppDimensions.md,
+        vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+        border: Border.all(
+          color: hasFocus ? AppColors.primary : AppColors.border.withValues(alpha: 0.3),
+          width: hasFocus ? 1.5 : 1,
+        ),
+        boxShadow: hasFocus
+            ? [
+                BoxShadow(
+                  color: AppColors.primary.withValues(alpha: 0.08),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ]
+            : null,
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 700;
+          if (isNarrow) {
+            return Column(
+              children: [
+                Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceVariant,
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                  ),
+                  child: _buildSearchField(isSmall),
+                ),
+                const SizedBox(height: AppDimensions.sm),
+                Row(
+                  children: [
+                    Expanded(child: _buildStockFilterDropdown(isSmall)),
+                    const SizedBox(width: AppDimensions.md),
+                    Expanded(child: _buildArchivedSwitch(isSmall)),
+                  ],
+                ),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceVariant,
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                  ),
+                  child: _buildSearchField(isSmall),
+                ),
+              ),
+              const SizedBox(width: AppDimensions.md),
+              _buildStockFilterDropdown(isSmall),
+              const SizedBox(width: AppDimensions.md),
+              _buildArchivedSwitch(isSmall),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildSearchField(bool isSmall) {
     return TextField(
       controller: _searchController,
+      focusNode: _searchFocusNode, // UPDATED: pass focus node
       decoration: InputDecoration(
         hintText: isSmall ? 'Search...' : 'Search by name, category, barcode...',
         prefixIcon: Icon(
@@ -413,7 +505,7 @@ class _ProductsTabState extends State<ProductsTab> {
         ),
         suffixIcon: _searchController.text.isNotEmpty
             ? IconButton(
-                icon: Icon(PhosphorIcons.x, size: AppDimensions.iconSmall),
+                icon: Icon(PhosphorIcons.x, size: AppDimensions.iconSmall, color: AppColors.textMuted),
                 onPressed: () {
                   _searchController.clear();
                   setState(() {});
@@ -428,26 +520,34 @@ class _ProductsTabState extends State<ProductsTab> {
         ),
         hintStyle: AppTypography.bodyMedium.copyWith(
           fontSize: isSmall ? 12 : 14,
+          color: AppColors.textMuted,
         ),
       ),
-      onChanged: (value) {
-        setState(() {});
-      },
+      onChanged: (_) => setState(() {}),
     );
   }
 
-  // ─── Stock Filter Dropdown ──────────────────────────────────────
   Widget _buildStockFilterDropdown(bool isSmall) {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: isSmall ? AppDimensions.xs : AppDimensions.sm),
       decoration: BoxDecoration(
-        color: AppColors.borderLight,
+        color: AppColors.surfaceVariant,
         borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+        border: Border.all(color: AppColors.border.withValues(alpha: 0.3)),
       ),
       child: DropdownButton<String>(
         value: _stockFilter,
         items: ['All', 'In Stock', 'Low Stock', 'Out of Stock'].map((label) {
-          return DropdownMenuItem(value: label, child: Text(label));
+          return DropdownMenuItem(
+            value: label,
+            child: Text(
+              label,
+              style: AppTypography.bodyMedium.copyWith(
+                color: AppColors.textPrimary,
+                fontSize: isSmall ? 12 : 14,
+              ),
+            ),
+          );
         }).toList(),
         onChanged: (value) => setState(() => _stockFilter = value!),
         style: AppTypography.bodyMedium.copyWith(
@@ -463,7 +563,6 @@ class _ProductsTabState extends State<ProductsTab> {
     );
   }
 
-  // ─── Archived Switch ────────────────────────────────────────────
   Widget _buildArchivedSwitch(bool isSmall) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.end,
@@ -472,30 +571,76 @@ class _ProductsTabState extends State<ProductsTab> {
           _showArchived ? 'Showing Archived' : 'Show Archived',
           style: AppTypography.labelMedium.copyWith(
             fontSize: isSmall ? 11 : 13,
+            color: AppColors.textSecondary,
           ),
         ),
         Switch(
           value: _showArchived,
           onChanged: (value) {
-            setState(() {
-              _showArchived = value;
-            });
+            setState(() => _showArchived = value);
+            // Reload products with the new includeArchived flag
+            Provider.of<ProductProvider>(context, listen: false)
+                .loadProducts(includeArchived: value, forceRefresh: true);
           },
           activeThumbColor: AppColors.primary,
+          activeTrackColor: AppColors.primary.withValues(alpha: 0.3),
+        ),
+      ],
+    );
+  }
+
+  // ─── Sorting Controls ─────────────────────────────────────────────
+  Widget _buildSortControls(bool isSmall) {
+    return Row(
+      children: [
+        Text(
+          'Sort by:',
+          style: AppTypography.labelMedium.copyWith(
+            fontWeight: FontWeight.w600,
+            color: AppColors.textSecondary,
+            fontSize: isSmall ? 12 : 14,
+          ),
+        ),
+        const SizedBox(width: AppDimensions.sm),
+        DropdownButton<String>(
+          value: _sortField,
+          items: const [
+            DropdownMenuItem(value: 'name', child: Text('Name')),
+            DropdownMenuItem(value: 'price', child: Text('Price')),
+            DropdownMenuItem(value: 'stock', child: Text('Stock')),
+          ],
+          onChanged: (value) => setState(() => _sortField = value!),
+          style: AppTypography.bodyMedium.copyWith(
+            color: AppColors.textPrimary,
+            fontSize: isSmall ? 12 : 14,
+          ),
+          underline: Container(),
+          padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm),
+          dropdownColor: AppColors.surface,
+          elevation: AppDimensions.elevationLow.toInt(),
+          borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+        ),
+        const SizedBox(width: AppDimensions.sm),
+        IconButton(
+          icon: Icon(
+            _sortAscending ? PhosphorIcons.arrowUp : PhosphorIcons.arrowDown,
+            size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+            color: AppColors.textSecondary,
+          ),
+          onPressed: () => setState(() => _sortAscending = !_sortAscending),
+          tooltip: _sortAscending ? 'Ascending' : 'Descending',
         ),
       ],
     );
   }
 
   // ─── Empty State ──────────────────────────────────────────────────
-  Widget _buildEmptyState() {
+  Widget _buildEmptyState(bool isSmall) {
     final isArchivedView = _showArchived;
     final hasSearch = _searchController.text.isNotEmpty;
-
     String title;
     String subtitle;
     IconData icon;
-
     if (isArchivedView) {
       title = 'No Archived Products';
       subtitle = 'Archived products will appear here once you archive them.';
@@ -506,100 +651,108 @@ class _ProductsTabState extends State<ProductsTab> {
       icon = PhosphorIcons.magnifyingGlass;
     } else {
       title = 'No Products';
-      subtitle = 'Add your first product using the "Add Product" button.';
+      subtitle = 'Get started by adding your first product.';
       icon = PhosphorIcons.package;
     }
+
+    final bool showAddButton = !isArchivedView && !hasSearch;
 
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            icon,
-            size: 80,
-            color: AppColors.textMuted.withValues(alpha: 0.3),
+          Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: AppColors.borderLight.withValues(alpha: 0.5),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              icon,
+              size: 80,
+              color: AppColors.textMuted.withValues(alpha: 0.4),
+            ),
           ),
           const SizedBox(height: AppDimensions.md),
           Text(
             title,
-            style: AppTypography.headingSmall.copyWith(
+            style: AppTypography.headingMedium.copyWith(
               color: AppColors.textSecondary,
+              fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(height: AppDimensions.sm),
           Text(
             subtitle,
-            style: AppTypography.bodyMedium,
+            style: AppTypography.bodyMedium.copyWith(color: AppColors.textSecondary),
           ),
+          if (showAddButton) ...[
+            const SizedBox(height: AppDimensions.lg),
+            ElevatedButton.icon(
+              onPressed: () => _showProductForm(context, null),
+              icon: Icon(
+                PhosphorIcons.plus,
+                size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                color: AppColors.textLight,
+              ),
+              label: isSmall ? const Text('Add Product') : const Text('Add Your First Product'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: AppColors.textLight,
+                elevation: AppDimensions.elevationLow,
+                padding: EdgeInsets.symmetric(
+                  horizontal: isSmall ? AppDimensions.md : AppDimensions.lg,
+                  vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                ),
+                textStyle: AppTypography.buttonText.copyWith(
+                  fontSize: isSmall ? 13 : 14,
+                ),
+              ),
+            ),
+          ],
+          if (isArchivedView || hasSearch) ...[
+            const SizedBox(height: AppDimensions.md),
+            TextButton.icon(
+              onPressed: () {
+                if (isArchivedView) {
+                  setState(() => _showArchived = false);
+                } else {
+                  _searchController.clear();
+                  setState(() {});
+                }
+              },
+              icon: Icon(PhosphorIcons.arrowLeft, size: AppDimensions.iconSmall),
+              label: Text(
+                isArchivedView ? 'Show Active Products' : 'Clear Search',
+                style: AppTypography.labelMedium.copyWith(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.primary,
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  // ─── Summary Card ──────────────────────────────────────────────
-  Widget _buildSummaryCard(
-    String title,
-    String value,
-    IconData icon,
+  // ─── Product List ──────────────────────────────────────────────────
+  Widget _buildProductList(
+    List<Product> products,
     bool isSmall,
-    double fontSize, {
-    Color? color,
-  }) {
-    return SizedBox(
-      width: isSmall ? 150 : 200,
-      child: Card(
-        elevation: AppDimensions.elevationLow,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            vertical: AppDimensions.sm,
-            horizontal: AppDimensions.sm,
-          ),
-          child: Row(
-            children: [
-              Icon(
-                icon,
-                size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
-                color: color ?? AppColors.primary,
-              ),
-              const SizedBox(width: AppDimensions.sm),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: AppTypography.labelMedium.copyWith(
-                      color: AppColors.textSecondary,
-                      fontSize: isSmall ? 10 : 12,
-                    ),
-                  ),
-                  Text(
-                    value,
-                    style: AppTypography.headingSmall.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: color ?? AppColors.textPrimary,
-                      fontSize: fontSize,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ─── MINIMALIST PRODUCT LIST ─────────────────────────────────────
-  Widget _buildMinimalProductList(List<Product> products, bool isSmall) {
+    CategoryProvider categoryProvider,
+  ) {
     final Map<String, List<Product>> grouped = {};
     for (var product in products) {
       final category = product.category ?? 'Uncategorized';
       grouped.putIfAbsent(category, () => []).add(product);
     }
-
     final sortedKeys = grouped.keys.toList()..sort();
 
     return SingleChildScrollView(
@@ -612,8 +765,11 @@ class _ProductsTabState extends State<ProductsTab> {
               horizontal: isSmall ? AppDimensions.sm : AppDimensions.md,
               vertical: isSmall ? AppDimensions.xs : AppDimensions.sm,
             ),
-            decoration: const BoxDecoration(
-              color: Color(0xFFF1F5F9),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceVariant,
+              border: const Border(
+                bottom: BorderSide(color: AppColors.border, width: 1),
+              ),
             ),
             child: Row(
               children: [
@@ -621,7 +777,7 @@ class _ProductsTabState extends State<ProductsTab> {
                 _headerLabel('Product Name', flex: 3, alignment: Alignment.centerLeft, isSmall: isSmall),
                 _headerLabel('Price', flex: 1, alignment: Alignment.centerRight, isSmall: isSmall),
                 _headerLabel('Stock', flex: 1, alignment: Alignment.centerRight, isSmall: isSmall),
-                _headerLabel('Status', flex: 1, alignment: Alignment.center, isSmall: isSmall), // NEW
+                _headerLabel('Status', flex: 1, alignment: Alignment.center, isSmall: isSmall),
                 _headerLabel('Actions', flex: 2, alignment: Alignment.center, isSmall: isSmall),
               ],
             ),
@@ -629,37 +785,45 @@ class _ProductsTabState extends State<ProductsTab> {
           // Categories
           ...sortedKeys.map((category) {
             final categoryProducts = grouped[category]!;
+            final isArchivedCategory = _isCategoryArchived(category, categoryProvider);
+            String categoryDisplay = category;
+            if (isArchivedCategory) {
+              categoryDisplay += ' (Archived)';
+            }
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Category header
+                // Category header – UPDATED padding from xs to sm
                 Container(
                   padding: EdgeInsets.symmetric(
                     horizontal: isSmall ? AppDimensions.sm : AppDimensions.md,
-                    vertical: isSmall ? AppDimensions.xs : AppDimensions.sm,
+                    vertical: isSmall ? AppDimensions.sm : AppDimensions.sm, // UPDATED: xs → sm
                   ),
-                  color: AppColors.borderLight.withValues(alpha: 0.5),
+                  color: isArchivedCategory
+                      ? AppColors.borderLight.withValues(alpha: 0.3)
+                      : AppColors.borderLight.withValues(alpha: 0.5),
                   child: Row(
                     children: [
                       Icon(
                         PhosphorIcons.folder,
                         size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
-                        color: AppColors.textSecondary,
+                        color: isArchivedCategory ? AppColors.textMuted : AppColors.textSecondary,
                       ),
                       const SizedBox(width: AppDimensions.sm),
                       Text(
-                        category,
+                        categoryDisplay,
                         style: AppTypography.labelLarge.copyWith(
                           fontWeight: FontWeight.w600,
-                          color: AppColors.textSecondary,
+                          color: isArchivedCategory ? AppColors.textMuted : AppColors.textSecondary,
                           fontSize: isSmall ? 12 : 14,
+                          decoration: isArchivedCategory ? TextDecoration.lineThrough : null,
                         ),
                       ),
                       const SizedBox(width: AppDimensions.sm),
                       Text(
                         '(${categoryProducts.length} items)',
                         style: AppTypography.caption.copyWith(
-                          color: AppColors.textMuted,
+                          color: isArchivedCategory ? AppColors.textMuted : AppColors.textMuted,
                           fontSize: isSmall ? 10 : 12,
                         ),
                       ),
@@ -668,9 +832,7 @@ class _ProductsTabState extends State<ProductsTab> {
                   ),
                 ),
                 // Products in this category
-                ...categoryProducts.map((product) {
-                  return _buildMinimalProductCard(product, isSmall);
-                }),
+                ...categoryProducts.map((product) => _buildProductCard(product, isSmall)),
               ],
             );
           }),
@@ -679,7 +841,7 @@ class _ProductsTabState extends State<ProductsTab> {
     );
   }
 
-  Widget _buildMinimalProductCard(Product product, bool isSmall) {
+  Widget _buildProductCard(Product product, bool isSmall) {
     final isArchived = product.isArchived;
     final totalStock = product.totalStock;
     final lowStock = product.isLowStock;
@@ -735,7 +897,7 @@ class _ProductsTabState extends State<ProductsTab> {
                           product.name,
                           style: AppTypography.bodyMedium.copyWith(
                             fontWeight: isArchived ? FontWeight.w400 : FontWeight.w500,
-                            color: isArchived ? Colors.grey.shade600 : AppColors.textPrimary,
+                            color: isArchived ? AppColors.textMuted : AppColors.textPrimary,
                             decoration: isArchived ? TextDecoration.lineThrough : null,
                             fontSize: isSmall ? 12 : 14,
                           ),
@@ -746,13 +908,13 @@ class _ProductsTabState extends State<ProductsTab> {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                           decoration: BoxDecoration(
-                            color: Colors.grey.shade300,
+                            color: AppColors.border,
                             borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
                           ),
                           child: Text(
                             'Archived',
                             style: AppTypography.labelSmall.copyWith(
-                              color: Colors.grey.shade700,
+                              color: AppColors.textSecondary,
                               fontWeight: FontWeight.w600,
                               fontSize: isSmall ? 8 : 10,
                             ),
@@ -791,7 +953,7 @@ class _ProductsTabState extends State<ProductsTab> {
                     Text(
                       'SKU: ${product.barcode}',
                       style: AppTypography.caption.copyWith(
-                        color: isArchived ? Colors.grey.shade500 : AppColors.textMuted,
+                        color: isArchived ? AppColors.textMuted : AppColors.textSecondary,
                         fontSize: isSmall ? 10 : 12,
                       ),
                     ),
@@ -808,7 +970,7 @@ class _ProductsTabState extends State<ProductsTab> {
                   '₱${product.price.toStringAsFixed(2)}',
                   style: AppTypography.bodyMedium.copyWith(
                     fontWeight: isArchived ? FontWeight.w400 : FontWeight.w600,
-                    color: isArchived ? Colors.grey.shade600 : AppColors.textPrimary,
+                    color: isArchived ? AppColors.textMuted : AppColors.textPrimary,
                     fontSize: isSmall ? 12 : 14,
                   ),
                 ),
@@ -824,9 +986,9 @@ class _ProductsTabState extends State<ProductsTab> {
                   padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
                   decoration: BoxDecoration(
                     color: isArchived
-                        ? Colors.grey.shade200
+                        ? AppColors.borderLight
                         : lowStock
-                            ? const Color(0xFFFEF3C7)
+                            ? AppColors.warning.withValues(alpha: 0.15)
                             : Colors.transparent,
                     borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
                   ),
@@ -839,9 +1001,9 @@ class _ProductsTabState extends State<ProductsTab> {
                               ? FontWeight.w600
                               : FontWeight.normal,
                       color: isArchived
-                          ? Colors.grey.shade600
+                          ? AppColors.textMuted
                           : lowStock
-                              ? const Color(0xFFB45309)
+                              ? AppColors.warning
                               : AppColors.textPrimary,
                       fontSize: isSmall ? 12 : 14,
                     ),
@@ -850,7 +1012,7 @@ class _ProductsTabState extends State<ProductsTab> {
               ),
             ),
             const SizedBox(width: AppDimensions.sm),
-            // Status (new column)
+            // Status
             Expanded(
               flex: 1,
               child: Container(
@@ -867,11 +1029,7 @@ class _ProductsTabState extends State<ProductsTab> {
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      statusIcon,
-                      size: isSmall ? 10 : 12,
-                      color: statusColor,
-                    ),
+                    Icon(statusIcon, size: isSmall ? 10 : 12, color: statusColor),
                     const SizedBox(width: 2),
                     Flexible(
                       child: Text(
@@ -897,10 +1055,7 @@ class _ProductsTabState extends State<ProductsTab> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   IconButton(
-                    icon: Icon(
-                      PhosphorIcons.eye,
-                      size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
-                    ),
+                    icon: Icon(PhosphorIcons.eye, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
                     color: AppColors.info,
                     onPressed: () => showDialog(
                       context: context,
@@ -918,10 +1073,7 @@ class _ProductsTabState extends State<ProductsTab> {
                     ),
                   ),
                   IconButton(
-                    icon: Icon(
-                      PhosphorIcons.pencil,
-                      size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
-                    ),
+                    icon: Icon(PhosphorIcons.pencil, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
                     color: AppColors.primary,
                     onPressed: () => _showProductForm(context, product),
                     splashRadius: 20,
@@ -934,10 +1086,7 @@ class _ProductsTabState extends State<ProductsTab> {
                   ),
                   if (!isArchived)
                     IconButton(
-                      icon: Icon(
-                        PhosphorIcons.archive,
-                        size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
-                      ),
+                      icon: Icon(PhosphorIcons.archive, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
                       color: AppColors.textSecondary,
                       onPressed: () => _confirmArchive(context, product.id),
                       splashRadius: 20,
@@ -950,10 +1099,7 @@ class _ProductsTabState extends State<ProductsTab> {
                     )
                   else
                     IconButton(
-                      icon: Icon(
-                        PhosphorIcons.archive,
-                        size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
-                      ),
+                      icon: Icon(PhosphorIcons.archive, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
                       color: AppColors.success,
                       onPressed: () => _confirmUnarchive(context, product.id),
                       splashRadius: 20,
@@ -988,7 +1134,7 @@ class _ProductsTabState extends State<ProductsTab> {
           text,
           style: AppTypography.labelLarge.copyWith(
             fontWeight: FontWeight.w600,
-            color: const Color(0xFF475569),
+            color: AppColors.textSecondary,
             fontSize: isSmall ? 10 : 13,
             letterSpacing: 0.2,
           ),
@@ -1008,15 +1154,15 @@ class _ProductsTabState extends State<ProductsTab> {
     );
   }
 
-  // ─── Actions ──────────────────────────────────────────────────
+  // ─── Actions ──────────────────────────────────────────────────────
   void _showProductForm(BuildContext context, Product? product) {
     showDialog(
       context: context,
       builder: (_) => ProductFormDialog(
         product: product,
         onSave: () {
-          Provider.of<ProductProvider>(context, listen: false)
-              .loadProducts(includeArchived: true);
+          // Refresh products after form save
+          _refreshProducts();
         },
       ),
     );
@@ -1026,11 +1172,27 @@ class _ProductsTabState extends State<ProductsTab> {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Archive Product'),
-        content: const Text('This product will be archived and hidden from the cashier dashboard.\nYou can unarchive it later.'),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+        ),
+        title: Row(
+          children: [
+            Icon(PhosphorIcons.archive, color: AppColors.warning, size: 24),
+            const SizedBox(width: AppDimensions.sm),
+            Text(
+              'Archive Product',
+              style: AppTypography.headingMedium.copyWith(fontSize: 18),
+            ),
+          ],
+        ),
+        content: Text(
+          'This product will be archived and hidden from the cashier dashboard.\nYou can unarchive it later.',
+          style: AppTypography.bodyMedium,
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
+            style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
             child: const Text('Cancel'),
           ),
           TextButton(
@@ -1039,20 +1201,29 @@ class _ProductsTabState extends State<ProductsTab> {
               final provider = Provider.of<ProductProvider>(context, listen: false);
               try {
                 await provider.archiveProduct(id);
+                // Play success sound after successful archive
+                await _playSound(_soundArchive);
+                await _refreshProducts();
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Product archived successfully')),
+                    const SnackBar(
+                      content: Text('Product archived successfully'),
+                      backgroundColor: AppColors.success,
+                    ),
                   );
                 }
               } catch (e) {
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Archive failed: $e'), backgroundColor: AppColors.error),
+                    SnackBar(
+                      content: Text('Archive failed: $e'),
+                      backgroundColor: AppColors.error,
+                    ),
                   );
                 }
               }
             },
-            style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
             child: const Text('Archive'),
           ),
         ],
@@ -1064,11 +1235,27 @@ class _ProductsTabState extends State<ProductsTab> {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Unarchive Product'),
-        content: const Text('This product will be restored and visible in the cashier dashboard.'),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+        ),
+        title: Row(
+          children: [
+            Icon(PhosphorIcons.archive, color: AppColors.success, size: 24),
+            const SizedBox(width: AppDimensions.sm),
+            Text(
+              'Unarchive Product',
+              style: AppTypography.headingMedium.copyWith(fontSize: 18),
+            ),
+          ],
+        ),
+        content: Text(
+          'This product will be restored and visible in the cashier dashboard.',
+          style: AppTypography.bodyMedium,
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
+            style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
             child: const Text('Cancel'),
           ),
           TextButton(
@@ -1077,15 +1264,24 @@ class _ProductsTabState extends State<ProductsTab> {
               final provider = Provider.of<ProductProvider>(context, listen: false);
               try {
                 await provider.unarchiveProduct(id);
+                // Play success sound after successful unarchive
+                await _playSound(_soundUnarchive);
+                await _refreshProducts();
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Product unarchived successfully')),
+                    const SnackBar(
+                      content: Text('Product unarchived successfully'),
+                      backgroundColor: AppColors.success,
+                    ),
                   );
                 }
               } catch (e) {
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Unarchive failed: $e'), backgroundColor: AppColors.error),
+                    SnackBar(
+                      content: Text('Unarchive failed: $e'),
+                      backgroundColor: AppColors.error,
+                    ),
                   );
                 }
               }
@@ -1095,6 +1291,49 @@ class _ProductsTabState extends State<ProductsTab> {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ─── Helper Classes ──────────────────────────────────────────────────
+class _SummaryItem {
+  final String title;
+  final String value;
+  final IconData icon;
+  final Gradient gradient;
+
+  const _SummaryItem({
+    required this.title,
+    required this.value,
+    required this.icon,
+    required this.gradient,
+  });
+}
+
+// ─── UPDATED: Responsive summary grid with theme breakpoints ──────────
+class _ResponsiveSummaryGrid extends StatelessWidget {
+  final List<Widget> children;
+
+  const _ResponsiveSummaryGrid({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    int crossAxisCount = 4;
+    // UPDATED: use AppDimensions breakpoints
+    if (screenWidth < AppDimensions.breakpointTablet) crossAxisCount = 2;
+    if (screenWidth < AppDimensions.breakpointMobile) crossAxisCount = 1;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final spacing = AppDimensions.md;
+        final width = (constraints.maxWidth - (crossAxisCount - 1) * spacing) / crossAxisCount;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: children.map((child) => SizedBox(width: width, child: child)).toList(),
+        );
+      },
     );
   }
 }

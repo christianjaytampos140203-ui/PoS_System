@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/stock_movement.dart';
 import '../providers/notification_provider.dart';
+import 'user_service.dart'; // Added for badge refresh
 
 class StockMovementService {
   final SupabaseClient _supabase = Supabase.instance.client;
@@ -18,12 +19,13 @@ class StockMovementService {
           .order('created_at', ascending: false);
 
       return (response as List).map((json) {
-        final productName = json['products']?['name'] ?? 'Unknown';
+        final productName = json['products']?['name'] as String? ?? 'Unknown';
         final userEmail = json['profiles']?['email'] as String?;
         return StockMovement.fromJson(json, productName: productName, userEmail: userEmail);
       }).toList();
     } catch (e) {
       debugPrint('❌ fetchStockMovements error: $e');
+      // Fallback: fetch without profiles (email) if profiles relation fails
       try {
         final response = await _supabase
             .from('stock_movements')
@@ -31,13 +33,33 @@ class StockMovementService {
             .order('created_at', ascending: false);
 
         return (response as List).map((json) {
-          final productName = json['products']?['name'] ?? 'Unknown';
+          final productName = json['products']?['name'] as String? ?? 'Unknown';
           return StockMovement.fromJson(json, productName: productName, userEmail: null);
         }).toList();
       } catch (fallbackError) {
         debugPrint('❌ Fallback fetch failed: $fallbackError');
         rethrow;
       }
+    }
+  }
+
+  /// Fetch stock movements for a specific product.
+  Future<List<StockMovement>> fetchProductMovements(String productId) async {
+    try {
+      final response = await _supabase
+          .from('stock_movements')
+          .select('*, products(name), profiles(email)')
+          .eq('product_id', productId)
+          .order('created_at', ascending: false);
+
+      return (response as List).map((json) {
+        final productName = json['products']?['name'] as String? ?? 'Unknown';
+        final userEmail = json['profiles']?['email'] as String?;
+        return StockMovement.fromJson(json, productName: productName, userEmail: userEmail);
+      }).toList();
+    } catch (e) {
+      debugPrint('❌ fetchProductMovements error for product $productId: $e');
+      rethrow;
     }
   }
 
@@ -50,7 +72,7 @@ class StockMovementService {
     String? referenceId,
     String? notes,
     String? variantName,
-    bool incrementBadge = true, // NEW
+    bool incrementBadge = true,
   }) async {
     final userId = _supabase.auth.currentUser?.id;
 
@@ -70,20 +92,48 @@ class StockMovementService {
       'notes': finalNotes,
       'created_by': userId,
     };
+
     debugPrint('📝 Recording movement: $data');
     try {
       await _supabase.from('stock_movements').insert(data);
       debugPrint('✅ Movement recorded successfully');
       if (incrementBadge) {
-        _notificationProvider?.increment('Stock');
+        // Instead of increment, refresh the badge count for the current user
+        await refreshBadgeForCurrentUser();
       }
+    } on PostgrestException catch (e) {
+      debugPrint('❌ Database error while recording movement: ${e.message}');
+      rethrow;
     } catch (e) {
-      debugPrint('❌ Failed to record: $e');
+      debugPrint('❌ Failed to record movement: $e');
       rethrow;
     }
   }
 
-  // ─── Convenience methods (with optional variantName and incrementBadge) ──
+  // ─── Refresh stock badge for the current user ──────────────────────
+  Future<void> refreshBadgeForCurrentUser() async {
+    final userId = _supabase.auth.currentUser?.id;
+    if (userId == null) return;
+
+    try {
+      final userService = UserService();
+      final lastViewed = await userService.getLastViewedStockMovements(userId);
+      var query = _supabase
+          .from('stock_movements')
+          .select('id');
+      if (lastViewed != null) {
+        query = query.gt('created_at', lastViewed.toUtc().toIso8601String());
+      }
+      // Use the count() method to get the total count
+      final response = await query.count();
+      final count = response.count;
+      _notificationProvider?.setBadge('Stock', count ?? 0);
+    } catch (e) {
+      debugPrint('❌ refreshBadgeForCurrentUser error: $e');
+    }
+  }
+
+  // ─── Convenience methods ──────────────────────────────────────
 
   Future<void> recordCreated(
     String productId,
@@ -120,7 +170,7 @@ class StockMovementService {
     int quantity, {
     String? notes,
     String? variantName,
-    bool incrementBadge = true, // NEW
+    bool incrementBadge = true,
   }) async {
     await recordMovement(
       productId: productId,

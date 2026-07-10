@@ -27,18 +27,14 @@ class ReceiptScreen extends StatelessWidget {
 
     // ─── Compute subtotal from items ──────────────────────────────
     final subtotalFromItems = items.fold(0.0, (sum, item) => sum + (item.product.price * item.quantity));
-
-    // ─── Use sale.subtotal as fallback if items calculation fails ──
     final subtotal = subtotalFromItems > 0 ? subtotalFromItems : sale.subtotal;
 
-    // ─── Use sale's discount/tax (fallback to 0) ──────────────────
     final discountAmount = sale.discountAmount ?? 0.0;
     final taxAmount = sale.taxAmount ?? 0.0;
-
-    // ─── Total: use sale.total if available, otherwise compute ────
     final total = (sale.total > 0) ? sale.total : (subtotal - discountAmount + taxAmount);
 
-    debugPrint('📄 Receipt: items=${items.length}, subtotal=$subtotal, discount=$discountAmount, tax=$taxAmount, total=$total');
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isSmall = screenWidth < 500;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -62,19 +58,19 @@ class ReceiptScreen extends StatelessWidget {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(AppDimensions.lg),
           child: Container(
-            constraints: const BoxConstraints(maxWidth: 420),
+            constraints: const BoxConstraints(maxWidth: 480),
             decoration: BoxDecoration(
               color: AppColors.surface,
-              borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+              borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge),
               boxShadow: [
                 BoxShadow(
                   color: AppColors.cardShadow.withValues(alpha: 0.06),
-                  blurRadius: 20,
-                  offset: const Offset(0, 8),
+                  blurRadius: 30,
+                  offset: const Offset(0, 10),
                 ),
               ],
             ),
-            padding: const EdgeInsets.all(AppDimensions.lg),
+            padding: EdgeInsets.all(isSmall ? AppDimensions.md : AppDimensions.lg),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -82,10 +78,24 @@ class ReceiptScreen extends StatelessWidget {
                 Center(
                   child: Column(
                     children: [
-                      Icon(
-                        PhosphorIcons.storefront,
-                        size: 32,
-                        color: AppColors.primary,
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          gradient: AppColors.primaryGradient,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: AppColors.primary.withValues(alpha: 0.2),
+                              blurRadius: 16,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Icon(
+                          PhosphorIcons.storefront,
+                          size: 32,
+                          color: Colors.white,
+                        ),
                       ),
                       const SizedBox(height: AppDimensions.sm),
                       Text(
@@ -98,26 +108,22 @@ class ReceiptScreen extends StatelessWidget {
                       Text(
                         'Receipt',
                         style: AppTypography.bodyMedium.copyWith(
-                          fontSize: 12,
+                          fontSize: 13,
                           color: AppColors.textMuted,
-                        ),
-                      ),
-                      const SizedBox(height: AppDimensions.sm),
-                      Text(
-                        'Order #${sale.id.substring(0, 8).toUpperCase()}',
-                        style: AppTypography.bodyMedium.copyWith(
-                          fontSize: 14,
                           fontWeight: FontWeight.w500,
-                          color: AppColors.textSecondary,
                         ),
                       ),
-                      const SizedBox(height: AppDimensions.sm),
-                      Text(
-                        DateFormat('dd MMM yyyy, HH:mm').format(sale.createdAt),
-                        style: AppTypography.bodyMedium.copyWith(
-                          fontSize: 12,
-                          color: AppColors.textMuted,
-                        ),
+                      const SizedBox(height: AppDimensions.md),
+                      // Order ID & Date chips
+                      Wrap(
+                        spacing: AppDimensions.sm,
+                        runSpacing: AppDimensions.xs,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          _buildInfoChip('Order', '#${sale.id.substring(0, 8).toUpperCase()}'),
+                          _buildInfoChip('Date', DateFormat('dd MMM yyyy, HH:mm').format(sale.createdAt)),
+                          _buildInfoChip('Payment', sale.paymentMethod.toUpperCase()),
+                        ],
                       ),
                     ],
                   ),
@@ -127,110 +133,194 @@ class ReceiptScreen extends StatelessWidget {
                 const SizedBox(height: AppDimensions.md),
 
                 // ─── Items List ────────────────────────────────────
-                Text(
-                  'Items',
-                  style: AppTypography.labelLarge.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textSecondary,
-                  ),
+                Row(
+                  children: [
+                    Icon(
+                      PhosphorIcons.list,
+                      size: AppDimensions.iconSmall,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: AppDimensions.xs),
+                    Text(
+                      'Items',
+                      style: AppTypography.labelLarge.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textSecondary,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${items.length} item${items.length > 1 ? 's' : ''}',
+                      style: AppTypography.caption.copyWith(
+                        color: AppColors.textMuted,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: AppDimensions.sm),
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: items.length,
-                  separatorBuilder: (_, _) => const Divider(color: AppColors.border, height: 1),
-                  itemBuilder: (context, index) {
-                    final item = items[index];
-                    final product = item.product;
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              product.name,
-                              style: AppTypography.bodyMedium.copyWith(
-                                color: AppColors.textPrimary,
+                Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceVariant.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                    border: Border.all(
+                      color: AppColors.border.withValues(alpha: 0.2),
+                    ),
+                  ),
+                  padding: const EdgeInsets.all(AppDimensions.sm),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: items.length,
+                    separatorBuilder: (_, _) => const Divider(color: AppColors.border, height: 1),
+                    itemBuilder: (context, index) {
+                      final item = items[index];
+                      final product = item.product;
+                      final variant = item.variant;
+                      final isVariantArchived = variant?.isArchived ?? false;
+
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    product.name,
+                                    style: AppTypography.bodyMedium.copyWith(
+                                      color: isVariantArchived ? Colors.grey.shade500 : AppColors.textPrimary,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500,
+                                      decoration: isVariantArchived ? TextDecoration.lineThrough : null,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  if (variant != null)
+                                    Text(
+                                      variant.variantName,
+                                      style: AppTypography.caption.copyWith(
+                                        color: isVariantArchived ? Colors.grey.shade500 : AppColors.primary,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w500,
+                                        decoration: isVariantArchived ? TextDecoration.lineThrough : null,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                ],
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                          const SizedBox(width: AppDimensions.sm),
-                          Text(
-                            '× ${item.quantity}',
-                            style: AppTypography.bodyMedium.copyWith(
-                              color: AppColors.textSecondary,
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppColors.borderLight,
+                                borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+                              ),
+                              child: Text(
+                                '×${item.quantity}',
+                                style: AppTypography.labelSmall.copyWith(
+                                  color: isVariantArchived ? Colors.grey.shade500 : AppColors.textSecondary,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12,
+                                ),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: AppDimensions.md),
-                          Text(
-                            formatter.format(product.price * item.quantity),
-                            style: AppTypography.bodyMedium.copyWith(
-                              fontWeight: FontWeight.w500,
-                              color: AppColors.textPrimary,
+                            const SizedBox(width: AppDimensions.md),
+                            Text(
+                              formatter.format(item.total),
+                              style: AppTypography.bodyMedium.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: isVariantArchived ? Colors.grey.shade500 : AppColors.textPrimary,
+                                fontSize: 14,
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ),
                 const SizedBox(height: AppDimensions.md),
                 const Divider(color: AppColors.border, height: 1),
                 const SizedBox(height: AppDimensions.sm),
 
                 // ─── Totals ────────────────────────────────────────
-                _totalRow('Subtotal', formatter.format(subtotal)),
-                if (discountAmount > 0)
-                  _totalRow(
-                    'Discount',
-                    '-${formatter.format(discountAmount)}',
-                    color: AppColors.error,
+                Container(
+                  padding: const EdgeInsets.all(AppDimensions.sm),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceVariant.withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                    border: Border.all(
+                      color: AppColors.border.withValues(alpha: 0.2),
+                    ),
                   ),
-                if (taxAmount > 0)
-                  _totalRow('Tax (12%)', formatter.format(taxAmount)),
-                const SizedBox(height: AppDimensions.sm),
-                const Divider(color: AppColors.border, height: 1),
-                const SizedBox(height: AppDimensions.sm),
-                _totalRow(
-                  'Total',
-                  formatter.format(total),
-                  isBold: true,
-                  fontSize: 18,
-                  color: AppColors.primary,
+                  child: Column(
+                    children: [
+                      _totalRow('Subtotal', formatter.format(subtotal)),
+                      if (discountAmount > 0)
+                        _totalRow(
+                          'Discount',
+                          '-${formatter.format(discountAmount)}',
+                          color: AppColors.error,
+                        ),
+                      if (taxAmount > 0)
+                        _totalRow(
+                          'Tax (12%)',
+                          formatter.format(taxAmount),
+                          color: AppColors.textSecondary,
+                        ),
+                      const Divider(color: AppColors.border, height: 1),
+                      const SizedBox(height: AppDimensions.xs),
+                      _totalRow(
+                        'Total',
+                        formatter.format(total),
+                        isBold: true,
+                        fontSize: 18,
+                        color: AppColors.primary,
+                      ),
+                      const SizedBox(height: AppDimensions.xs),
+                      const Divider(color: AppColors.border, height: 1),
+                      const SizedBox(height: AppDimensions.xs),
+                      _totalRow(
+                        'Amount Paid',
+                        formatter.format(sale.paidAmount),
+                        color: AppColors.textSecondary,
+                      ),
+                      _totalRow(
+                        'Change',
+                        formatter.format(sale.changeAmount),
+                        isBold: true,
+                        color: AppColors.success,
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: AppDimensions.sm),
-                _totalRow('Paid', formatter.format(sale.paidAmount)),
-                _totalRow(
-                  'Change',
-                  formatter.format(sale.changeAmount),
-                  color: AppColors.success,
-                ),
-
-                const SizedBox(height: AppDimensions.lg),
-                const Divider(color: AppColors.border, height: 1),
                 const SizedBox(height: AppDimensions.md),
 
-                // ─── Footer ────────────────────────────────────────
+                // ─── Footer Message ────────────────────────────────
                 Center(
                   child: Text(
                     'Thank you for your purchase!',
                     style: AppTypography.bodyMedium.copyWith(
-                      fontSize: 13,
+                      fontSize: 14,
                       color: AppColors.textSecondary,
                       fontStyle: FontStyle.italic,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
                 ),
-                const SizedBox(height: AppDimensions.sm),
+                const SizedBox(height: AppDimensions.xs),
                 Center(
                   child: Text(
                     'Payment Method: ${sale.paymentMethod.toUpperCase()}',
-                    style: AppTypography.bodySmall.copyWith(
+                    style: AppTypography.caption.copyWith(
                       color: AppColors.textMuted,
+                      fontSize: 12,
                     ),
                   ),
                 ),
@@ -251,17 +341,16 @@ class ReceiptScreen extends StatelessWidget {
                           );
                         },
                         icon: const Icon(PhosphorIcons.printer, size: AppDimensions.iconSmall),
-                        label: const Text('Print'),
+                        label: Text(
+                          'Print',
+                          style: AppTypography.buttonText.copyWith(fontSize: 14),
+                        ),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: AppColors.primary,
                           side: BorderSide(color: AppColors.border),
                           padding: const EdgeInsets.symmetric(vertical: AppDimensions.md),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-                          ),
-                          textStyle: AppTypography.buttonText.copyWith(
-                            fontSize: 14,
-                            color: AppColors.primary,
                           ),
                         ),
                       ),
@@ -271,7 +360,13 @@ class ReceiptScreen extends StatelessWidget {
                       child: ElevatedButton.icon(
                         onPressed: () => _goBackToDashboard(context),
                         icon: const Icon(PhosphorIcons.check, size: AppDimensions.iconSmall),
-                        label: const Text('Done'),
+                        label: Text(
+                          'Done',
+                          style: AppTypography.buttonText.copyWith(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primary,
                           foregroundColor: Colors.white,
@@ -279,7 +374,7 @@ class ReceiptScreen extends StatelessWidget {
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
                           ),
-                          textStyle: AppTypography.buttonText.copyWith(fontSize: 14),
+                          elevation: AppDimensions.elevationLow,
                         ),
                       ),
                     ),
@@ -291,6 +386,7 @@ class ReceiptScreen extends StatelessWidget {
                     '© ${DateTime.now().year} Retail POS',
                     style: AppTypography.caption.copyWith(
                       color: AppColors.textMuted,
+                      fontSize: 11,
                     ),
                   ),
                 ),
@@ -302,7 +398,42 @@ class ReceiptScreen extends StatelessWidget {
     );
   }
 
-  // ─── Helper ──────────────────────────────────────────────────
+  // ─── Info Chip ──────────────────────────────────────────────────
+  Widget _buildInfoChip(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceVariant,
+        borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+        border: Border.all(
+          color: AppColors.border.withValues(alpha: 0.2),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$label: ',
+            style: AppTypography.caption.copyWith(
+              fontWeight: FontWeight.w600,
+              color: AppColors.textSecondary,
+              fontSize: 11,
+            ),
+          ),
+          Text(
+            value,
+            style: AppTypography.caption.copyWith(
+              fontWeight: FontWeight.w500,
+              color: AppColors.textPrimary,
+              fontSize: 11,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Total Row ──────────────────────────────────────────────────
   Widget _totalRow(
     String label,
     String value, {
@@ -319,7 +450,7 @@ class ReceiptScreen extends StatelessWidget {
             label,
             style: AppTypography.bodyMedium.copyWith(
               fontSize: fontSize,
-              fontWeight: isBold ? FontWeight.bold : FontWeight.w400,
+              fontWeight: isBold ? FontWeight.bold : FontWeight.w500,
               color: isBold ? AppColors.textPrimary : color,
             ),
           ),
@@ -327,7 +458,7 @@ class ReceiptScreen extends StatelessWidget {
             value,
             style: AppTypography.bodyMedium.copyWith(
               fontSize: fontSize,
-              fontWeight: isBold ? FontWeight.bold : FontWeight.w500,
+              fontWeight: isBold ? FontWeight.bold : FontWeight.w600,
               color: isBold ? AppColors.primary : color,
             ),
           ),

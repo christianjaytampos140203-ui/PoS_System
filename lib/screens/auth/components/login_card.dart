@@ -1,16 +1,15 @@
+// lib/screens/auth/components/login_card.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:retail_pos/screens/auth/otp_verification_screen.dart'; // ✅ new OTP screen
-
-// Theme
-
-// Providers & Utils
+import '../../../theme/app_colors.dart';
+import '../../../theme/app_dimensions.dart';
+import '../../../theme/app_typography.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../utils/validators.dart';
 import 'custom_text_field.dart';
 import 'primary_button.dart';
+import 'error_label.dart';
 
 class LoginCard extends StatefulWidget {
   const LoginCard({super.key});
@@ -39,36 +38,80 @@ class _LoginCardState extends State<LoginCard> {
     final isLoading = authProvider.isLoading;
     final errorMessage = authProvider.errorMessage;
 
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobile = screenWidth < AppDimensions.breakpointMobile;
+    final EdgeInsets padding = AppDimensions.responsivePadding(context);
+    // Use responsivePadding but also adjust vertical/horizontal separately if needed.
+    final double horizontalPadding = isMobile ? AppDimensions.md : AppDimensions.xl;
+    final double verticalPadding = isMobile ? AppDimensions.md : AppDimensions.lg;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 32),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.cardShadow.withValues(alpha: 0.06),
+            blurRadius: 40,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      padding: EdgeInsets.symmetric(
+        horizontal: horizontalPadding,
+        vertical: verticalPadding,
+      ),
       child: Form(
         key: _formKey,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // ─── Brand / Title ──────────────────────────────────────
-            Text(
-              'Welcome Back!',
-              style: GoogleFonts.inter(
-                fontSize: 32,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF1A1A2E),
-                letterSpacing: -0.5,
-              ),
+            // Header
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    gradient: AppColors.primaryGradient,
+                    borderRadius: BorderRadius.circular(
+                      AppDimensions.radiusMedium,
+                    ),
+                  ),
+                  child: Icon(
+                    PhosphorIcons.lockSimple,
+                    color: Colors.white,
+                    size: AppDimensions.iconMedium,
+                  ),
+                ),
+                const SizedBox(width: AppDimensions.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Sign In',
+                        style: AppTypography.headingLarge.copyWith(
+                          fontSize: isMobile ? 26 : 30,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                      Text(
+                        'Access your account',
+                        style: AppTypography.bodyMedium.copyWith(
+                          fontSize: isMobile ? 14 : 15,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
-            Text(
-              'Sign in to access your account',
-              style: GoogleFonts.inter(
-                fontSize: 16,
-                color: const Color(0xFF6B7280),
-                height: 1.5,
-              ),
-            ),
-            const SizedBox(height: 36),
-
-            // ─── Email Field ──────────────────────────────────────
+            const SizedBox(height: AppDimensions.xl),
+            // Email
             CustomTextField(
               controller: _emailController,
               labelText: 'Email Address',
@@ -79,9 +122,8 @@ class _LoginCardState extends State<LoginCard> {
               validator: Validators.validateEmail,
               enabled: !isLoading,
             ),
-            const SizedBox(height: 20),
-
-            // ─── Password Field ───────────────────────────────────
+            const SizedBox(height: AppDimensions.md),
+            // Password
             CustomTextField(
               controller: _passwordController,
               labelText: 'Password',
@@ -94,17 +136,16 @@ class _LoginCardState extends State<LoginCard> {
               suffixIcon: IconButton(
                 icon: Icon(
                   _obscurePassword ? PhosphorIcons.eyeSlash : PhosphorIcons.eye,
-                  color: const Color(0xFF9CA3AF),
-                  size: 20,
+                  color: AppColors.textMuted,
+                  size: AppDimensions.iconSmall,
                 ),
                 onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
                 splashRadius: 20,
               ),
               onFieldSubmitted: (_) => _login(authProvider),
             ),
-            const SizedBox(height: 12),
-
-            // ─── Remember Me + Forgot Password ──────────────────
+            const SizedBox(height: AppDimensions.sm),
+            // Remember me & Forgot password
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -116,30 +157,31 @@ class _LoginCardState extends State<LoginCard> {
                       child: Checkbox(
                         value: _rememberMe,
                         onChanged: (value) => setState(() => _rememberMe = value ?? false),
-                        activeColor: const Color(0xFF4F46E5),
+                        activeColor: Theme.of(context).colorScheme.primary,
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(4),
+                          borderRadius: BorderRadius.circular(
+                            AppDimensions.radiusXSmall,
+                          ),
                         ),
-                        side: BorderSide(
-                          color: const Color(0xFFD1D5DB),
-                          width: 1.5,
-                        ),
+                        side: BorderSide(color: AppColors.border, width: 1.5),
                         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                     ),
                     const SizedBox(width: 10),
                     Text(
                       'Remember me',
-                      style: GoogleFonts.inter(
+                      style: AppTypography.bodyMedium.copyWith(
                         fontSize: 14,
-                        color: const Color(0xFF6B7280),
+                        color: AppColors.textSecondary,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                   ],
                 ),
                 TextButton(
-                  onPressed: () {},
+                  onPressed: () {
+                    // TODO: Implement password reset
+                  },
                   style: TextButton.styleFrom(
                     padding: EdgeInsets.zero,
                     minimumSize: Size.zero,
@@ -147,69 +189,30 @@ class _LoginCardState extends State<LoginCard> {
                   ),
                   child: Text(
                     'Forgot password?',
-                    style: GoogleFonts.inter(
+                    style: AppTypography.bodyMedium.copyWith(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: const Color(0xFF4F46E5),
+                      color: AppColors.primary,
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 32),
-
-            // ─── Error Message ──────────────────────────────────
+            const SizedBox(height: AppDimensions.lg),
+            // Error Message (with shake animation)
             if (errorMessage != null)
               Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: _ErrorLabel(message: errorMessage),
+                padding: const EdgeInsets.only(bottom: AppDimensions.md),
+                child: _ShakingErrorLabel(message: errorMessage),
               ),
-
-            // ─── Login Button ──────────────────────────────────
+            // Login Button
             PrimaryButton(
               onPressed: isLoading ? null : () => _login(authProvider),
               isLoading: isLoading,
               label: 'Sign In',
+              isFullWidth: true,
             ),
-            const SizedBox(height: 20),
-
-            // ─── Sign up link ──────────────────────────────────
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  "Don't have an account?",
-                  style: GoogleFonts.inter(
-                    fontSize: 14,
-                    color: const Color(0xFF6B7280),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                TextButton(
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const OtpVerificationScreen(), // ✅ OTP screen
-                      ),
-                    );
-                  },
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: Text(
-                    'Sign up',
-                    style: GoogleFonts.inter(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: const Color(0xFF4F46E5),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            const SizedBox(height: AppDimensions.md),
           ],
         ),
       ),
@@ -226,16 +229,16 @@ class _LoginCardState extends State<LoginCard> {
   }
 }
 
-/// Error label with shake animation (unchanged)
-class _ErrorLabel extends StatefulWidget {
+// Wrapper that adds shake animation to the ErrorLabel.
+class _ShakingErrorLabel extends StatefulWidget {
   final String message;
-  const _ErrorLabel({required this.message});
+  const _ShakingErrorLabel({required this.message});
 
   @override
-  State<_ErrorLabel> createState() => _ErrorLabelState();
+  State<_ShakingErrorLabel> createState() => _ShakingErrorLabelState();
 }
 
-class _ErrorLabelState extends State<_ErrorLabel>
+class _ShakingErrorLabelState extends State<_ShakingErrorLabel>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<Offset> _shakeAnimation;
@@ -244,26 +247,23 @@ class _ErrorLabelState extends State<_ErrorLabel>
   void initState() {
     super.initState();
     _controller = AnimationController(
-      duration: const Duration(milliseconds: 400),
+      duration: const Duration(milliseconds: 450),
       vsync: this,
     );
     _shakeAnimation = TweenSequence<Offset>([
       TweenSequenceItem(
-        tween: Tween(begin: Offset.zero, end: const Offset(-0.08, 0)),
+        tween: Tween(begin: Offset.zero, end: const Offset(-0.06, 0)),
         weight: 1,
       ),
       TweenSequenceItem(
-        tween: Tween(begin: const Offset(-0.08, 0), end: const Offset(0.08, 0)),
+        tween: Tween(begin: const Offset(-0.06, 0), end: const Offset(0.06, 0)),
         weight: 2,
       ),
       TweenSequenceItem(
-        tween: Tween(begin: const Offset(0.08, 0), end: Offset.zero),
+        tween: Tween(begin: const Offset(0.06, 0), end: Offset.zero),
         weight: 1,
       ),
-    ]).animate(CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeInOut,
-    ));
+    ]).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
     _controller.forward();
   }
 
@@ -277,34 +277,7 @@ class _ErrorLabelState extends State<_ErrorLabel>
   Widget build(BuildContext context) {
     return SlideTransition(
       position: _shakeAnimation,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFEE2E2).withValues(alpha: 0.3),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: const Color(0xFFFCA5A5).withValues(alpha: 0.3)),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              PhosphorIcons.warning,
-              color: const Color(0xFFDC2626),
-              size: 18,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                widget.message,
-                style: GoogleFonts.inter(
-                  fontSize: 13,
-                  color: const Color(0xFFDC2626),
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+      child: ErrorLabel(message: widget.message),
     );
   }
 }

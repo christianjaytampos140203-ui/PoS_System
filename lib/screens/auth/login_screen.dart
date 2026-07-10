@@ -1,12 +1,9 @@
+// lib/screens/auth/login_screen.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
-import 'package:google_fonts/google_fonts.dart';
-
-// Providers
+import '../../theme/app_colors.dart';
+import '../../theme/app_dimensions.dart';
 import '../../providers/auth_provider.dart';
-
-// Components
 import 'components/branding_section.dart';
 import 'components/login_card.dart';
 
@@ -26,25 +23,26 @@ class _LoginScreenState extends State<LoginScreen>
   @override
   void initState() {
     super.initState();
+    // Reduced duration for snappier entrance
     _controller = AnimationController(
-      duration: const Duration(milliseconds: 800),
+      duration: const Duration(milliseconds: 700),
       vsync: this,
     );
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _controller, curve: Curves.easeOut),
     );
     _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, 0.15),
+      begin: const Offset(0, 0.08),
       end: Offset.zero,
     ).animate(
       CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
     );
     _controller.forward();
 
-    // ─── Safety check: if user is already authenticated, redirect ──
+    // Redirect if already authenticated
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
-      if (authProvider.user != null) {
+      if (authProvider.user != null && authProvider.user!.role != 'pending') {
         final route = authProvider.getInitialRoute();
         Navigator.pushReplacementNamed(context, route);
       }
@@ -60,19 +58,22 @@ class _LoginScreenState extends State<LoginScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
-      body: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, child) {
-          return FadeTransition(
-            opacity: _fadeAnimation,
-            child: SlideTransition(
-              position: _slideAnimation,
-              child: child,
-            ),
-          );
-        },
-        child: const _LoginLayout(),
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, child) {
+            return FadeTransition(
+              opacity: _fadeAnimation,
+              child: SlideTransition(
+                position: _slideAnimation,
+                child: child,
+              ),
+            );
+          },
+          // child is already const, but wrap in RepaintBoundary for performance
+          child: const RepaintBoundary(child: _LoginLayout()),
+        ),
       ),
     );
   }
@@ -83,50 +84,101 @@ class _LoginLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final isWide = screenWidth > 800;
+    final double screenWidth = MediaQuery.sizeOf(context).width;
+    final bool isWide = screenWidth >= AppDimensions.breakpointTablet;
 
-    if (isWide) {
-      return Row(
+    final double padding = AppDimensions.responsiveSize(
+      context,
+      mobile: AppDimensions.lg.toDouble(),
+      tablet: AppDimensions.xxl.toDouble(),
+      desktop: AppDimensions.xxl.toDouble(),
+    );
+    final double brandingPadding = AppDimensions.responsiveSize(
+      context,
+      mobile: AppDimensions.md.toDouble(),
+      tablet: AppDimensions.xl.toDouble(),
+      desktop: AppDimensions.xl.toDouble(),
+    );
+
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            AppColors.background,
+            AppColors.surfaceVariant,
+          ],
+        ),
+        // Add subtle decorative circles for depth (optional)
+      ),
+      child: Stack(
         children: [
-          // ─── Left panel: Branding image inside a rectangle ──
-          Expanded(
-            flex: 1,
-            child: Padding(
-              padding: const EdgeInsets.all(32.0),
-              child: const BrandingSection(),
+          // Decorative background elements (subtle, non‑intrusive)
+          Positioned(
+            top: -100,
+            right: -100,
+            child: Container(
+              width: 300,
+              height: 300,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.primary.withValues(alpha: 0.03),
+              ),
             ),
           ),
-          // ─── Right panel: Transparent login card ────────────
-          Expanded(
-            flex: 1,
-            child: Padding(
-              padding: const EdgeInsets.all(48.0),
-              child: const LoginCard(),
+          Positioned(
+            bottom: -150,
+            left: -150,
+            child: Container(
+              width: 400,
+              height: 400,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.primary.withValues(alpha: 0.02),
+              ),
             ),
           ),
+          // Main layout
+          isWide
+              ? Row(
+                  children: [
+                    Expanded(
+                      flex: 1,
+                      child: Padding(
+                        padding: EdgeInsets.all(brandingPadding),
+                        child: const BrandingSection(),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 1,
+                      child: Padding(
+                        padding: EdgeInsets.all(padding),
+                        child: const LoginCard(),
+                      ),
+                    ),
+                  ],
+                )
+              : Column(
+                  children: [
+                    Expanded(
+                      flex: 1,
+                      child: Padding(
+                        padding: EdgeInsets.all(brandingPadding),
+                        child: const BrandingSection(),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 1,
+                      child: Padding(
+                        padding: EdgeInsets.all(padding),
+                        child: const LoginCard(),
+                      ),
+                    ),
+                  ],
+                ),
         ],
-      );
-    } else {
-      // Mobile: stack vertically
-      return Column(
-        children: [
-          Expanded(
-            flex: 1,
-            child: Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: const BrandingSection(),
-            ),
-          ),
-          Expanded(
-            flex: 1,
-            child: Padding(
-              padding: const EdgeInsets.all(24.0),
-              child: const LoginCard(),
-            ),
-          ),
-        ],
-      );
-    }
+      ),
+    );
   }
 }

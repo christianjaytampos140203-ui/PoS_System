@@ -37,12 +37,17 @@ class Product {
     required this.updatedAt,
   });
 
-  /// Combined total stock = own stock + sum of all **non-archived** variant stocks.
+  /// Total available stock:
+  /// - If the product has variants, return **base stock + sum of non-archived variant stocks**.
+  /// - Otherwise, return the product's own stock.
   int get totalStock {
-    final variantSum = variants
-        .where((v) => !v.isArchived) // ✅ ignore archived variants
-        .fold(0, (sum, v) => sum + v.stock);
-    return stock + variantSum;
+    if (hasVariants && variants.isNotEmpty) {
+      final variantSum = variants
+          .where((v) => !v.isArchived)
+          .fold(0, (sum, v) => sum + v.stock);
+      return stock + variantSum;
+    }
+    return stock;
   }
 
   /// List of active (non-archived) variants.

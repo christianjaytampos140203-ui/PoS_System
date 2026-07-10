@@ -1,3 +1,5 @@
+// lib/providers/product_provider.dart
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -6,6 +8,7 @@ import '../models/product_variant.dart';
 import '../services/product_service.dart';
 import '../services/stock_movement_service.dart';
 import '../providers/notification_provider.dart';
+import '../services/notification_service_locator.dart';
 
 class ProductProvider extends ChangeNotifier {
   final ProductService _service = ProductService();
@@ -15,6 +18,9 @@ class ProductProvider extends ChangeNotifier {
   String? _error;
   RealtimeChannel? _channel;
   bool _includeArchived = false;
+  Timer? _debounceTimer;
+  String _currentHash = '';
+  static const _debounceDuration = Duration(milliseconds: 500);
 
   List<Product> get products => _products;
   bool get isLoading => _isLoading;
@@ -37,56 +43,153 @@ class ProductProvider extends ChangeNotifier {
   ProductProvider({NotificationProvider? notificationProvider}) {
     _movementService = StockMovementService(notificationProvider);
     _subscribeToRealtime();
-    loadProducts(includeArchived: false);
+    loadProducts(includeArchived: false, forceRefresh: false);
   }
 
   @override
   void dispose() {
+    _debounceTimer?.cancel();
     _channel?.unsubscribe();
     super.dispose();
   }
 
+  // ─── Real‑time subscription with debounce ──────────────────────
   void _subscribeToRealtime() {
     final supabase = Supabase.instance.client;
     _channel = supabase
-        .channel('public:products')
+        .channel('public:products_and_variants')
         .onPostgresChanges(
           event: PostgresChangeEvent.all,
           schema: 'public',
           table: 'products',
           callback: (payload) {
-            debugPrint('🔄 Realtime event received: ${payload.eventType} on ${payload.table}');
-            _refreshProducts();
+            debugPrint('🔄 Realtime event on products: ${payload.eventType}');
+            _scheduleRefresh();
+          },
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'product_variants',
+          callback: (payload) {
+            debugPrint('🔄 Realtime event on product_variants: ${payload.eventType}');
+            _scheduleRefresh();
           },
         )
         .subscribe((status, [error]) {
           if (error != null) {
             debugPrint('❌ Realtime subscription error: $error');
+            Future.delayed(const Duration(seconds: 5), () {
+              if (_channel != null) {
+                _channel?.subscribe();
+              }
+            });
           } else {
-            debugPrint('✅ Realtime subscribed to products');
+            debugPrint('✅ Realtime subscribed to products and product_variants');
           }
         });
   }
 
+  void _scheduleRefresh() {
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(_debounceDuration, _refreshProducts);
+  }
+
+  // ─── Helper: Compute hash for change detection ──────────────────
+  // 🔥 FIX: Include stock, price, name, and other mutable fields
+  // so that any product change triggers a UI refresh.
+  String _computeHash(List<Product> products) {
+    final buffer = StringBuffer();
+    // Sort products by ID for deterministic order
+    final sortedProducts = List<Product>.from(products)..sort((a, b) => a.id.compareTo(b.id));
+
+    for (final product in sortedProducts) {
+      // Include product fields that can change
+      buffer.write('${product.id}|${product.stock}|${product.price}|${product.name}|${product.isArchived}|${product.reorderLevel}');
+      // Sort variants by ID
+      final sortedVariants = List<ProductVariant>.from(product.variants)..sort((a, b) => a.id.compareTo(b.id));
+      for (final variant in sortedVariants) {
+        // Include variant mutable fields
+        buffer.write('|${variant.id}|${variant.stock}|${variant.price}|${variant.variantName}|${variant.isArchived}|${variant.reorderLevel}');
+      }
+      buffer.write(';'); // separator between products
+    }
+    return buffer.toString();
+  }
+
+  // ─── Helper: Deduplicate variants in a product ──────────────────
+  Product _deduplicateProductVariants(Product product) {
+    final uniqueVariants = <ProductVariant>[];
+    final seenIds = <String>{};
+    for (final v in product.variants) {
+      if (seenIds.add(v.id)) {
+        uniqueVariants.add(v);
+      }
+    }
+    return product.copyWith(variants: uniqueVariants);
+  }
+
   Future<void> _refreshProducts() async {
     try {
-      _products = await _service.fetchProducts(includeArchived: _includeArchived);
-      notifyListeners();
+      final fetched = await _service.fetchProducts(includeArchived: _includeArchived);
+      final deduped = fetched.map((product) => _deduplicateProductVariants(product)).toList();
+      final newHash = _computeHash(deduped);
+      if (_currentHash != newHash) {
+        _products = deduped;
+        _currentHash = newHash;
+        notifyListeners();
+        debugPrint('📬 Products updated: ${_products.length} total');
+      } else {
+        debugPrint('⏭️ No product changes – skipping rebuild');
+      }
     } catch (e) {
       debugPrint('Realtime refresh error: $e');
     }
   }
 
-  Future<void> loadProducts({bool includeArchived = false}) async {
+  /// Load products. If `forceRefresh` is false and products are already loaded,
+  /// the method returns immediately only if the requested includeArchived matches
+  /// the current setting.
+  Future<void> loadProducts({bool includeArchived = false, bool forceRefresh = false}) async {
+    // Skip only if we already have data and the requested includeArchived matches the current setting.
+    if (!forceRefresh && _products.isNotEmpty && _includeArchived == includeArchived) {
+      return;
+    }
+
     _includeArchived = includeArchived;
     _setLoading(true);
     try {
-      _products = await _service.fetchProducts(includeArchived: includeArchived);
+      final fetched = await _service.fetchProducts(includeArchived: includeArchived);
+      final deduped = fetched.map((product) => _deduplicateProductVariants(product)).toList();
+      _products = deduped;
+      _currentHash = _computeHash(deduped);
       _error = null;
     } catch (e) {
       _error = e.toString();
     } finally {
       _setLoading(false);
+    }
+  }
+
+  // ─── Fetch a single product ──────────────────────────────────────
+  Future<Product?> fetchProduct(String productId) async {
+    try {
+      var product = await _service.fetchProduct(productId);
+      if (product != null) {
+        product = _deduplicateProductVariants(product);
+        final index = _products.indexWhere((p) => p.id == productId);
+        if (index != -1) {
+          _products[index] = product;
+        } else if (!_includeArchived || !product.isArchived) {
+          _products.insert(0, product);
+        }
+        _currentHash = _computeHash(_products);
+        notifyListeners();
+      }
+      return product;
+    } catch (e) {
+      debugPrint('❌ fetchProduct error: $e');
+      return null;
     }
   }
 
@@ -123,16 +226,13 @@ class ProductProvider extends ChangeNotifier {
 
   // ─── Helper: recalc product stock from variants (exclude archived) ──
   void _updateProductStockFromVariants(Product product) {
-    final total = product.variants
-        .where((v) => !v.isArchived)
-        .fold(0, (sum, v) => sum + v.stock);
     final updated = product.copyWith(
-      stock: total,
       updatedAt: DateTime.now(),
     );
     final index = _products.indexWhere((p) => p.id == product.id);
     if (index != -1) {
       _products[index] = updated;
+      _currentHash = _computeHash(_products);
     }
   }
 
@@ -150,14 +250,22 @@ class ProductProvider extends ChangeNotifier {
       newVariants.add(variant);
     }
 
+    final uniqueVariants = <ProductVariant>[];
+    final seenIds = <String>{};
+    for (final v in newVariants) {
+      if (seenIds.add(v.id)) {
+        uniqueVariants.add(v);
+      }
+    }
+
     final updatedProduct = currentProduct.copyWith(
-      variants: newVariants,
-      hasVariants: newVariants.isNotEmpty,
+      variants: uniqueVariants,
+      hasVariants: uniqueVariants.isNotEmpty,
       updatedAt: DateTime.now(),
     );
     _products[productIndex] = updatedProduct;
-
     _updateProductStockFromVariants(updatedProduct);
+    _currentHash = _computeHash(_products);
     notifyListeners();
   }
 
@@ -209,18 +317,31 @@ class ProductProvider extends ChangeNotifier {
     _setLoading(true);
     try {
       final newProduct = await _service.createProduct(product);
-      if (!_includeArchived || !newProduct.isArchived) {
-        _products.insert(0, newProduct);
+      final deduped = _deduplicateProductVariants(newProduct);
+      if (!_includeArchived || !deduped.isArchived) {
+        _products.insert(0, deduped);
       }
+      _currentHash = _computeHash(_products);
       _error = null;
 
       await _safeRecord(() => _movementService.recordCreated(
-            newProduct.id,
-            newProduct.stock,
-            notes: 'New product added: ${newProduct.name}',
+            deduped.id,
+            deduped.stock,
+            notes: 'New product added: ${deduped.name}',
           ));
 
       notifyListeners();
+
+      try {
+        await NotificationServiceLocator.I.addNotification(
+          title: 'New Product Added',
+          message: '${deduped.name} was added to inventory.',
+          icon: 'package',
+          color: 'success',
+        );
+      } catch (e) {
+        debugPrint('⚠️ Failed to add product notification: $e');
+      }
     } catch (e) {
       _error = e.toString();
       rethrow;
@@ -246,54 +367,79 @@ class ProductProvider extends ChangeNotifier {
       debugPrint('🔍 New product: price=${product.price}, stock=${product.stock}');
 
       final updated = await _service.updateProduct(product);
+      final deduped = _deduplicateProductVariants(updated);
       final index = _products.indexWhere((p) => p.id == product.id);
       if (index != -1) {
-        _products[index] = updated;
-      } else if (!_includeArchived && !updated.isArchived) {
-        _products.insert(0, updated);
+        _products[index] = deduped;
+      } else if (!_includeArchived && !deduped.isArchived) {
+        _products.insert(0, deduped);
       }
+      _currentHash = _computeHash(_products);
       _error = null;
 
-      if (recordMovement) {
-        final hasStockChange = oldProduct.stock != updated.stock;
-        final hasPriceChange = oldProduct.price != updated.price;
-        final hasNameChange = oldProduct.name != updated.name;
+      final hasStockChange = oldProduct.stock != deduped.stock;
+      final hasPriceChange = oldProduct.price != deduped.price;
+      final hasNameChange = oldProduct.name != deduped.name;
 
+      if (recordMovement) {
         debugPrint('🔍 Changes: stock=$hasStockChange, price=$hasPriceChange, name=$hasNameChange');
 
         if (hasStockChange || hasPriceChange || hasNameChange) {
-          final diff = updated.stock - oldProduct.stock;
+          final diff = deduped.stock - oldProduct.stock;
           final type = movementTypeOverride ?? 'adjustment';
-          final note = movementNotes ?? _buildProductChangeNote(oldProduct, updated);
+          final note = movementNotes ?? _buildProductChangeNote(oldProduct, deduped);
 
           debugPrint('📦 Recording movement: type=$type, diff=$diff, note=$note');
 
           if (type == 'sale') {
             await _safeRecord(() => _movementService.recordSale(
-                  updated.id,
+                  deduped.id,
                   diff.abs(),
                   notes: note,
                 ));
           } else if (type == 'restock') {
             await _safeRecord(() => _movementService.recordRestock(
-                  updated.id,
+                  deduped.id,
                   diff,
                   notes: note,
                 ));
           } else {
             await _safeRecord(() => _movementService.recordAdjustment(
-                  updated.id,
+                  deduped.id,
                   diff,
                   notes: note,
                 ));
           }
-          debugPrint('✅ Movement recorded for product: ${updated.name}');
+          debugPrint('✅ Movement recorded for product: ${deduped.name}');
         } else {
           debugPrint('ℹ️ No changes detected – skipping movement.');
         }
       }
 
       notifyListeners();
+
+      if (hasStockChange || hasPriceChange || hasNameChange) {
+        try {
+          String message = '';
+          if (hasNameChange) message += 'Name: "${oldProduct.name}" → "${deduped.name}"';
+          if (hasPriceChange) {
+            if (message.isNotEmpty) message += '; ';
+            message += 'Price: ₱${oldProduct.price.toStringAsFixed(2)} → ₱${deduped.price.toStringAsFixed(2)}';
+          }
+          if (hasStockChange) {
+            if (message.isNotEmpty) message += '; ';
+            message += 'Stock: ${oldProduct.stock} → ${deduped.stock}';
+          }
+          await NotificationServiceLocator.I.addNotification(
+            title: 'Product Updated',
+            message: message,
+            icon: 'package',
+            color: 'info',
+          );
+        } catch (e) {
+          debugPrint('⚠️ Failed to add product update notification: $e');
+        }
+      }
     } catch (e) {
       _error = e.toString();
       debugPrint('❌ updateProduct error: $e');
@@ -328,11 +474,9 @@ class ProductProvider extends ChangeNotifier {
   }) async {
     _setLoading(true);
     try {
-      // Step 1: Create the variant (without image)
       final newVariant = await _service.createVariant(variant);
       _updateLocalProductWithVariant(variant.productId, newVariant);
 
-      // Step 2: Upload image if provided
       if (imageBytes != null && imageName != null) {
         try {
           final uploadedUrl = await _service.uploadVariantImage(
@@ -347,19 +491,29 @@ class ProductProvider extends ChangeNotifier {
           return finalVariant;
         } catch (uploadError) {
           debugPrint('⚠️ Variant image upload failed: $uploadError');
-          // Continue with the variant without image
-          // We already added the variant without image, so just return it
           _setLoading(false);
           return newVariant;
         }
       }
 
-      // Record variant creation movement
       await _safeRecord(() => _movementService.recordCreated(
             variant.productId,
             newVariant.stock,
             notes: 'New variant "${newVariant.variantName}" added to product',
           ));
+
+      try {
+        final product = _findProduct(variant.productId);
+        final productName = product?.name ?? 'Unknown Product';
+        await NotificationServiceLocator.I.addNotification(
+          title: 'New Variant Added',
+          message: 'Variant "${newVariant.variantName}" added to $productName.',
+          icon: 'package',
+          color: 'success',
+        );
+      } catch (e) {
+        debugPrint('⚠️ Failed to add variant notification: $e');
+      }
 
       _setLoading(false);
       return newVariant;
@@ -377,7 +531,6 @@ class ProductProvider extends ChangeNotifier {
   }) async {
     _setLoading(true);
     try {
-      // ─── Get the old variant from the local product ──────────────
       final product = _findProduct(variant.productId);
       if (product == null) throw Exception('Product not found');
       final oldVariant = product.variants.firstWhere(
@@ -385,7 +538,6 @@ class ProductProvider extends ChangeNotifier {
         orElse: () => variant,
       );
 
-      // ─── Upload new image if provided ──────────────────────────
       String? finalImageUrl = variant.imageUrl;
       if (imageBytes != null && imageName != null) {
         try {
@@ -397,16 +549,13 @@ class ProductProvider extends ChangeNotifier {
           finalImageUrl = uploadedUrl;
         } catch (uploadError) {
           debugPrint('⚠️ Variant image upload failed: $uploadError');
-          // Keep existing image URL, don't override with null
         }
       }
 
-      // ─── Update the variant ─────────────────────────────────────
       final updatedVariant = variant.copyWith(imageUrl: finalImageUrl);
       final finalVariant = await _service.updateVariant(updatedVariant);
       _updateLocalProductWithVariant(variant.productId, finalVariant);
 
-      // ─── Detect changes and record movement if needed ──────────
       final hasStockChange = oldVariant.stock != finalVariant.stock;
       final hasPriceChange = oldVariant.price != finalVariant.price;
       final hasNameChange = oldVariant.variantName != finalVariant.variantName;
@@ -423,6 +572,29 @@ class ProductProvider extends ChangeNotifier {
               notes: 'Variant "${finalVariant.variantName}" changed: $note',
             ));
         debugPrint('✅ Variant change recorded');
+      }
+
+      if (hasStockChange || hasPriceChange || hasNameChange || hasUnitChange || hasDefaultChange) {
+        try {
+          String message = '';
+          if (hasNameChange) message += 'Name: "${oldVariant.variantName}" → "${finalVariant.variantName}"';
+          if (hasPriceChange) {
+            if (message.isNotEmpty) message += '; ';
+            message += 'Price: ₱${oldVariant.price.toStringAsFixed(2)} → ₱${finalVariant.price.toStringAsFixed(2)}';
+          }
+          if (hasStockChange) {
+            if (message.isNotEmpty) message += '; ';
+            message += 'Stock: ${oldVariant.stock} → ${finalVariant.stock}';
+          }
+          await NotificationServiceLocator.I.addNotification(
+            title: 'Variant Updated',
+            message: message,
+            icon: 'package',
+            color: 'info',
+          );
+        } catch (e) {
+          debugPrint('⚠️ Failed to add variant update notification: $e');
+        }
       }
 
       _setLoading(false);
@@ -461,6 +633,7 @@ class ProductProvider extends ChangeNotifier {
             ));
 
         _error = null;
+        _currentHash = _computeHash(_products);
         notifyListeners();
       }
     } catch (e) {
@@ -492,7 +665,19 @@ class ProductProvider extends ChangeNotifier {
           ));
 
       _error = null;
+      _currentHash = _computeHash(_products);
       notifyListeners();
+
+      try {
+        await NotificationServiceLocator.I.addNotification(
+          title: 'Variant Archived',
+          message: 'Variant "${variant.variantName}" was archived.',
+          icon: 'archive',
+          color: 'warning',
+        );
+      } catch (e) {
+        debugPrint('⚠️ Failed to add variant archive notification: $e');
+      }
     } catch (e) {
       _error = e.toString();
       rethrow;
@@ -520,7 +705,19 @@ class ProductProvider extends ChangeNotifier {
           ));
 
       _error = null;
+      _currentHash = _computeHash(_products);
       notifyListeners();
+
+      try {
+        await NotificationServiceLocator.I.addNotification(
+          title: 'Variant Unarchived',
+          message: 'Variant "${variant.variantName}" was unarchived.',
+          icon: 'package',
+          color: 'info',
+        );
+      } catch (e) {
+        debugPrint('⚠️ Failed to add variant unarchive notification: $e');
+      }
     } catch (e) {
       _error = e.toString();
       rethrow;
@@ -551,6 +748,7 @@ class ProductProvider extends ChangeNotifier {
           notes: notes ?? 'Sale: ${updatedVariant.variantName} (${variant.stock - quantity} left)',
         ));
 
+    _currentHash = _computeHash(_products);
     notifyListeners();
   }
 
@@ -573,6 +771,7 @@ class ProductProvider extends ChangeNotifier {
           notes: notes ?? 'Restock: ${updatedVariant.variantName} (+$quantity)',
         ));
 
+    _currentHash = _computeHash(_products);
     notifyListeners();
   }
 
@@ -597,6 +796,7 @@ class ProductProvider extends ChangeNotifier {
           notes: notes ?? 'Manual adjustment: ${updatedVariant.variantName} ($sign$delta)',
         ));
 
+    _currentHash = _computeHash(_products);
     notifyListeners();
   }
 
@@ -662,10 +862,12 @@ class ProductProvider extends ChangeNotifier {
       debugPrint('📦 Archiving product: ${product.name} (ID: $id)');
 
       final archived = await _service.archiveProduct(id);
+      final deduped = _deduplicateProductVariants(archived);
       final index = _products.indexWhere((p) => p.id == id);
       if (index != -1) {
-        _products[index] = archived;
+        _products[index] = deduped;
       }
+      _currentHash = _computeHash(_products);
       _error = null;
 
       debugPrint('📝 Recording archive movement...');
@@ -676,7 +878,19 @@ class ProductProvider extends ChangeNotifier {
       debugPrint('✅ Archive movement recorded');
 
       notifyListeners();
-      return archived;
+
+      try {
+        await NotificationServiceLocator.I.addNotification(
+          title: 'Product Archived',
+          message: '${product.name} was archived.',
+          icon: 'archive',
+          color: 'warning',
+        );
+      } catch (e) {
+        debugPrint('⚠️ Failed to add archive notification: $e');
+      }
+
+      return deduped;
     } catch (e) {
       debugPrint('❌ Archive failed: $e');
       _error = e.toString();
@@ -694,12 +908,14 @@ class ProductProvider extends ChangeNotifier {
       debugPrint('📦 Unarchiving product: ${product.name} (ID: $id)');
 
       final unarchived = await _service.unarchiveProduct(id);
+      final deduped = _deduplicateProductVariants(unarchived);
       final index = _products.indexWhere((p) => p.id == id);
       if (index != -1) {
-        _products[index] = unarchived;
+        _products[index] = deduped;
       } else {
-        _products.insert(0, unarchived);
+        _products.insert(0, deduped);
       }
+      _currentHash = _computeHash(_products);
       _error = null;
 
       debugPrint('📝 Recording unarchive movement...');
@@ -710,7 +926,19 @@ class ProductProvider extends ChangeNotifier {
       debugPrint('✅ Unarchive movement recorded');
 
       notifyListeners();
-      return unarchived;
+
+      try {
+        await NotificationServiceLocator.I.addNotification(
+          title: 'Product Unarchived',
+          message: '${product.name} was unarchived.',
+          icon: 'package',
+          color: 'info',
+        );
+      } catch (e) {
+        debugPrint('⚠️ Failed to add unarchive notification: $e');
+      }
+
+      return deduped;
     } catch (e) {
       debugPrint('❌ Unarchive failed: $e');
       _error = e.toString();
@@ -726,6 +954,7 @@ class ProductProvider extends ChangeNotifier {
     try {
       await _service.deleteProduct(id);
       _products.removeWhere((p) => p.id == id);
+      _currentHash = _computeHash(_products);
       _error = null;
       notifyListeners();
     } catch (e) {
@@ -742,12 +971,15 @@ class ProductProvider extends ChangeNotifier {
   // ─── Search ──────────────────────────────────────────────────────
   Future<void> searchProducts(String query) async {
     if (query.isEmpty) {
-      await loadProducts(includeArchived: _includeArchived);
+      await loadProducts(includeArchived: _includeArchived, forceRefresh: false);
       return;
     }
     _setLoading(true);
     try {
-      _products = await _service.searchProducts(query, includeArchived: _includeArchived);
+      final fetched = await _service.searchProducts(query, includeArchived: _includeArchived);
+      final deduped = fetched.map((product) => _deduplicateProductVariants(product)).toList();
+      _products = deduped;
+      _currentHash = _computeHash(deduped);
       _error = null;
     } catch (e) {
       _error = e.toString();

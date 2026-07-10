@@ -13,6 +13,9 @@ class NotificationProvider extends ChangeNotifier {
   /// Get the current badge count for a given key.
   int getBadge(String key) => _badges[key] ?? 0;
 
+  /// Get all badges as a map (read-only copy).
+  Map<String, int> get allBadges => Map.unmodifiable(_badges);
+
   /// Increment the badge count for a key by a specific amount (default 1).
   void increment(String key, [int amount = 1]) {
     if (_badges.containsKey(key) && amount > 0) {

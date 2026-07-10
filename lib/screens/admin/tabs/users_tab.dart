@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:provider/provider.dart';
 
 // Theme
 import '../../../theme/app_colors.dart';
@@ -11,6 +12,12 @@ import '../../../theme/app_dimensions.dart';
 // Services & Models
 import '../../../services/user_service.dart';
 import '../../../models/app_user.dart';
+
+// Providers
+import '../../../providers/auth_provider.dart';
+
+// Auth screens (reuse sign‑up flow)
+import '../../auth/verify_email_screen.dart';
 
 class UsersTab extends StatefulWidget {
   const UsersTab({super.key});
@@ -25,6 +32,7 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
   List<AppUser> _filteredUsers = [];
   bool _loading = true;
   String? _error;
+  bool _isInitialized = false;
 
   final TextEditingController _searchController = TextEditingController();
   String _roleFilter = 'All';
@@ -43,7 +51,12 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
       parent: _animationController,
       curve: Curves.easeOutCubic,
     );
-    _loadUsers();
+    if (!_isInitialized) {
+      _isInitialized = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadUsers(forceRefresh: true);
+      });
+    }
   }
 
   @override
@@ -53,7 +66,12 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
     super.dispose();
   }
 
-  Future<void> _loadUsers() async {
+  Future<void> _loadUsers({bool forceRefresh = false}) async {
+    if (!forceRefresh && _users.isNotEmpty) {
+      debugPrint('⏭️ Skipping users load – data already exists');
+      return;
+    }
+
     if (!mounted) return;
     setState(() => _loading = true);
     try {
@@ -97,206 +115,58 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
     );
   }
 
+  // ─── Build Methods ──────────────────────────────────────────────────
+
   @override
   Widget build(BuildContext context) {
     final totalUsers = _users.length;
     final adminCount = _users.where((u) => u.role == 'admin').length;
     final cashierCount = _users.where((u) => u.role == 'cashier').length;
 
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isSmall = screenWidth < 600;
+    final padding = AppDimensions.responsivePadding(context);
+
     return Padding(
-      padding: const EdgeInsets.all(AppDimensions.lg),
+      padding: padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    PhosphorIcons.users,
-                    size: AppDimensions.iconLarge,
-                    color: AppColors.textPrimary.withValues(alpha: 0.7),
-                  ),
-                  const SizedBox(width: AppDimensions.md),
-                  Text(
-                    'User Management',
-                    style: AppTypography.headingLarge,
-                  ),
-                ],
-              ),
-              Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(PhosphorIcons.arrowsClockwise),
-                    onPressed: _loadUsers,
-                    tooltip: 'Refresh',
-                  ),
-                  const SizedBox(width: AppDimensions.sm),
-                  ElevatedButton.icon(
-                    onPressed: () {
-                      _showSnackbar('Add user feature coming soon.');
-                    },
-                    icon: const Icon(PhosphorIcons.userPlus, size: AppDimensions.iconMedium),
-                    label: const Text('Add User'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      elevation: AppDimensions.elevationLow,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppDimensions.lg,
-                        vertical: AppDimensions.md,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-                      ),
-                      textStyle: AppTypography.buttonText,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: AppDimensions.md),
+          // ─── Header ────────────────────────────────────────────────────
+          _buildHeader(isSmall),
+          const SizedBox(height: AppDimensions.lg),
 
+          // ─── Summary Cards ────────────────────────────────────────────
           FadeTransition(
             opacity: _fadeAnimation,
-            child: Row(
-              children: [
-                _buildSummaryCard('Total Users', '$totalUsers', PhosphorIcons.users, AppColors.primary),
-                const SizedBox(width: AppDimensions.md),
-                _buildSummaryCard('Admins', '$adminCount', PhosphorIcons.userCircle, AppColors.primary),
-                const SizedBox(width: AppDimensions.md),
-                _buildSummaryCard('Cashiers', '$cashierCount', PhosphorIcons.user, AppColors.info),
-              ],
-            ),
+            child: _buildSummaryRow(totalUsers, adminCount, cashierCount, isSmall),
           ),
           const SizedBox(height: AppDimensions.lg),
 
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: AppColors.borderLight,
-                    borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-                    border: Border.all(color: AppColors.border, width: 1),
-                  ),
-                  child: TextField(
-                    controller: _searchController,
-                    decoration: InputDecoration(
-                      hintText: 'Search by name or email...',
-                      prefixIcon: const Icon(
-                        PhosphorIcons.magnifyingGlass,
-                        color: AppColors.textSecondary,
-                        size: AppDimensions.iconMedium,
-                      ),
-                      suffixIcon: _searchController.text.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(PhosphorIcons.x, size: AppDimensions.iconMedium),
-                              onPressed: _clearSearch,
-                              splashRadius: 20,
-                            )
-                          : null,
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: AppDimensions.md,
-                        vertical: AppDimensions.md,
-                      ),
-                      hintStyle: AppTypography.bodyMedium,
-                    ),
-                    onChanged: (_) => _applyFilters(),
-                  ),
-                ),
-              ),
-              const SizedBox(width: AppDimensions.md),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm),
-                decoration: BoxDecoration(
-                  color: AppColors.borderLight,
-                  borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-                  border: Border.all(color: AppColors.border, width: 1),
-                ),
-                child: DropdownButton<String>(
-                  value: _roleFilter,
-                  items: ['All', 'admin', 'cashier'].map((role) {
-                    return DropdownMenuItem(
-                      value: role,
-                      child: Text(
-                        role == 'All' ? 'All Roles' : role.toUpperCase(),
-                        style: AppTypography.bodyMedium,
-                      ),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    setState(() => _roleFilter = value!);
-                    _applyFilters();
-                  },
-                  underline: const SizedBox.shrink(),
-                  icon: const Icon(PhosphorIcons.caretDown, size: 16),
-                  dropdownColor: AppColors.surface,
-                  elevation: AppDimensions.elevationLow.toInt(),
-                  borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-                ),
-              ),
-            ],
-          ),
+          // ─── Search & Filter ──────────────────────────────────────────
+          _buildSearchFilterBar(isSmall),
           const SizedBox(height: AppDimensions.lg),
 
+          // ─── User List ────────────────────────────────────────────────
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null
-                    ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(PhosphorIcons.warning, size: 48, color: AppColors.error),
-                            const SizedBox(height: AppDimensions.sm),
-                            Text(
-                              'Failed to load users: $_error',
-                              style: AppTypography.bodyMedium.copyWith(color: AppColors.error),
-                            ),
-                            const SizedBox(height: AppDimensions.md),
-                            ElevatedButton(
-                              onPressed: _loadUsers,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primary,
-                                foregroundColor: Colors.white,
-                              ),
-                              child: const Text('Retry'),
-                            ),
-                          ],
-                        ),
-                      )
+                    ? _buildErrorState()
                     : _filteredUsers.isEmpty
-                        ? Center(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  PhosphorIcons.users,
-                                  size: 80,
-                                  color: AppColors.textMuted.withValues(alpha: 0.3),
-                                ),
-                                const SizedBox(height: AppDimensions.md),
-                                Text(
-                                  _searchController.text.isNotEmpty || _roleFilter != 'All'
-                                      ? 'No users match your filters.'
-                                      : 'No users found.',
-                                  style: AppTypography.headingSmall.copyWith(
-                                    color: AppColors.textSecondary,
-                                  ),
-                                ),
-                              ],
+                        ? _buildEmptyState()
+                        : RefreshIndicator(
+                            onRefresh: () => _loadUsers(forceRefresh: true),
+                            color: AppColors.primary,
+                            child: ListView.separated(
+                              padding: const EdgeInsets.symmetric(vertical: AppDimensions.xs),
+                              itemCount: _filteredUsers.length,
+                              separatorBuilder: (_, _) => const Divider(height: 1, color: Colors.transparent),
+                              itemBuilder: (context, index) {
+                                final user = _filteredUsers[index];
+                                return _buildUserCard(user);
+                              },
                             ),
-                          )
-                        : ListView.builder(
-                            itemCount: _filteredUsers.length,
-                            itemBuilder: (context, index) {
-                              final user = _filteredUsers[index];
-                              return _buildUserCard(user);
-                            },
                           ),
           ),
         ],
@@ -304,57 +174,424 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
     );
   }
 
-  Widget _buildSummaryCard(String title, String value, IconData icon, Color color) {
-    return Expanded(
-      child: Card(
-        elevation: AppDimensions.elevationLow,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+  // ─── Header ──────────────────────────────────────────────────────────
+  Widget _buildHeader(bool isSmall) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(AppDimensions.sm),
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: AppColors.primaryGradient,
+              ),
+              child: Icon(
+                PhosphorIcons.users,
+                size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(width: AppDimensions.sm),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'User Management',
+                  style: AppTypography.headingLarge.copyWith(
+                    fontSize: isSmall ? 18 : 24,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                Text(
+                  'Manage your store staff and permissions',
+                  style: AppTypography.bodyMedium.copyWith(
+                    fontSize: isSmall ? 12 : 14,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            vertical: AppDimensions.md,
-            horizontal: AppDimensions.md,
-          ),
-          child: Row(
-            children: [
-              Icon(icon, size: AppDimensions.iconMedium, color: color),
-              const SizedBox(width: AppDimensions.md),
-              Column(
+        Row(
+          children: [
+            IconButton(
+              icon: Icon(
+                PhosphorIcons.arrowsClockwise,
+                size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                color: AppColors.textSecondary,
+              ),
+              onPressed: () => _loadUsers(forceRefresh: true),
+              tooltip: 'Refresh',
+            ),
+            const SizedBox(width: AppDimensions.sm),
+            ElevatedButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const VerifyEmailScreen(isAdminInitiated: true),
+                  ),
+                );
+              },
+              icon: Icon(PhosphorIcons.userPlus, size: isSmall ? 16 : AppDimensions.iconMedium),
+              label: Text(isSmall ? 'Add' : 'Add User'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                elevation: AppDimensions.elevationLow,
+                padding: EdgeInsets.symmetric(
+                  horizontal: isSmall ? AppDimensions.md : AppDimensions.lg,
+                  vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                ),
+                textStyle: AppTypography.buttonText.copyWith(
+                  fontSize: isSmall ? 12 : 14,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ─── Summary Row ────────────────────────────────────────────────────
+  Widget _buildSummaryRow(int total, int admins, int cashiers, bool isSmall) {
+    final items = [
+      _SummaryItem(
+        title: 'Total Users',
+        value: '$total',
+        icon: PhosphorIcons.users,
+        gradient: AppColors.primaryGradient,
+      ),
+      _SummaryItem(
+        title: 'Admins',
+        value: '$admins',
+        icon: PhosphorIcons.userCircle,
+        gradient: AppColors.infoGradient,
+      ),
+      _SummaryItem(
+        title: 'Cashiers',
+        value: '$cashiers',
+        icon: PhosphorIcons.user,
+        gradient: AppColors.successGradient,
+      ),
+    ];
+
+    return _ResponsiveSummaryGrid(
+      children: items.map((item) => _buildSummaryCard(item, isSmall)).toList(),
+    );
+  }
+
+  Widget _buildSummaryCard(_SummaryItem item, bool isSmall) {
+    return Card(
+      elevation: AppDimensions.elevationLow,
+      shadowColor: AppColors.cardShadow.withValues(alpha: 0.06),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: item.gradient,
+          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+        ),
+        padding: EdgeInsets.symmetric(
+          vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
+          horizontal: isSmall ? AppDimensions.sm : AppDimensions.md,
+        ),
+        child: Row(
+          children: [
+            Icon(item.icon, size: AppDimensions.iconMedium, color: Colors.white.withValues(alpha: 0.8)),
+            const SizedBox(width: AppDimensions.sm),
+            Expanded(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    title,
+                    item.title,
                     style: AppTypography.labelMedium.copyWith(
-                      color: AppColors.textSecondary,
+                      color: Colors.white.withValues(alpha: 0.7),
+                      fontSize: isSmall ? 10 : 12,
                     ),
                   ),
                   Text(
-                    value,
+                    item.value,
                     style: AppTypography.headingSmall.copyWith(
                       fontWeight: FontWeight.bold,
-                      color: color,
+                      color: Colors.white,
+                      fontSize: isSmall ? 16 : 20,
                     ),
                   ),
                 ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
   }
 
+  // ─── Search & Filter Bar ──────────────────────────────────────────
+  Widget _buildSearchFilterBar(bool isSmall) {
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSmall ? AppDimensions.sm : AppDimensions.md,
+        vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+        border: Border.all(color: AppColors.border.withValues(alpha: 0.3)),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.cardShadow.withValues(alpha: 0.02),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 700;
+          if (isNarrow) {
+            return Column(
+              children: [
+                Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceVariant,
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                  ),
+                  child: _buildSearchField(isSmall),
+                ),
+                const SizedBox(height: AppDimensions.xs),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildRoleFilterDropdown(isSmall),
+                    ),
+                    const SizedBox(width: AppDimensions.sm),
+                    if (_searchController.text.isNotEmpty)
+                      IconButton(
+                        icon: Icon(PhosphorIcons.xCircle, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
+                        onPressed: _clearSearch,
+                        tooltip: 'Clear search',
+                        color: AppColors.textMuted,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                      ),
+                  ],
+                ),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceVariant,
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                  ),
+                  child: _buildSearchField(isSmall),
+                ),
+              ),
+              const SizedBox(width: AppDimensions.md),
+              _buildRoleFilterDropdown(isSmall),
+              if (_searchController.text.isNotEmpty)
+                IconButton(
+                  icon: Icon(PhosphorIcons.xCircle, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium),
+                  onPressed: _clearSearch,
+                  tooltip: 'Clear search',
+                  color: AppColors.textMuted,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildSearchField(bool isSmall) {
+    return TextField(
+      controller: _searchController,
+      decoration: InputDecoration(
+        hintText: 'Search by name or email...',
+        prefixIcon: Icon(
+          PhosphorIcons.magnifyingGlass,
+          color: AppColors.textSecondary,
+          size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+        ),
+        suffixIcon: _searchController.text.isNotEmpty
+            ? IconButton(
+                icon: Icon(PhosphorIcons.x, size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium, color: AppColors.textMuted),
+                onPressed: _clearSearch,
+                splashRadius: 20,
+              )
+            : null,
+        border: InputBorder.none,
+        contentPadding: EdgeInsets.symmetric(
+          horizontal: isSmall ? AppDimensions.sm : AppDimensions.md,
+          vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
+        ),
+        hintStyle: AppTypography.bodyMedium.copyWith(
+          fontSize: isSmall ? 12 : 14,
+          color: AppColors.textMuted,
+        ),
+      ),
+      onChanged: (_) => _applyFilters(),
+    );
+  }
+
+  Widget _buildRoleFilterDropdown(bool isSmall) {
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: isSmall ? AppDimensions.xs : AppDimensions.sm),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceVariant,
+        borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+        border: Border.all(color: AppColors.border.withValues(alpha: 0.3)),
+      ),
+      child: DropdownButton<String>(
+        value: _roleFilter,
+        items: ['All', 'admin', 'cashier'].map((role) {
+          return DropdownMenuItem(
+            value: role,
+            child: Text(
+              role == 'All' ? 'All Roles' : role.toUpperCase(),
+              style: AppTypography.bodyMedium.copyWith(
+                fontSize: isSmall ? 12 : 14,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          );
+        }).toList(),
+        onChanged: (value) {
+          setState(() => _roleFilter = value!);
+          _applyFilters();
+        },
+        underline: const SizedBox.shrink(),
+        icon: Icon(PhosphorIcons.caretDown, size: isSmall ? 14 : 16, color: AppColors.textSecondary),
+        dropdownColor: AppColors.surface,
+        elevation: AppDimensions.elevationLow.toInt(),
+        borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+      ),
+    );
+  }
+
+  // ─── Error State ──────────────────────────────────────────────────
+  Widget _buildErrorState() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(AppDimensions.lg),
+            decoration: BoxDecoration(
+              color: AppColors.error.withValues(alpha: 0.1),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(PhosphorIcons.warning, size: 48, color: AppColors.error),
+          ),
+          const SizedBox(height: AppDimensions.md),
+          Text(
+            'Failed to load users',
+            style: AppTypography.headingMedium.copyWith(
+              color: AppColors.error,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: AppDimensions.sm),
+          Text(
+            _error ?? 'Unknown error',
+            style: AppTypography.bodyMedium.copyWith(color: AppColors.textSecondary),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: AppDimensions.md),
+          ElevatedButton(
+            onPressed: () => _loadUsers(forceRefresh: true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Empty State ──────────────────────────────────────────────────
+  Widget _buildEmptyState() {
+    final hasFilters = _searchController.text.isNotEmpty || _roleFilter != 'All';
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(AppDimensions.lg),
+            decoration: BoxDecoration(
+              color: AppColors.borderLight.withValues(alpha: 0.5),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              PhosphorIcons.users,
+              size: 80,
+              color: AppColors.textMuted.withValues(alpha: 0.4),
+            ),
+          ),
+          const SizedBox(height: AppDimensions.md),
+          Text(
+            hasFilters ? 'No users match your filters.' : 'No users found.',
+            style: AppTypography.headingMedium.copyWith(
+              color: AppColors.textSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: AppDimensions.sm),
+          if (hasFilters)
+            TextButton.icon(
+              onPressed: () {
+                _searchController.clear();
+                _roleFilter = 'All';
+                _applyFilters();
+              },
+              icon: Icon(PhosphorIcons.x, size: 16, color: AppColors.primary),
+              label: Text(
+                'Clear Filters',
+                style: AppTypography.labelMedium.copyWith(
+                  color: AppColors.primary,
+                ),
+              ),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.primary,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ─── User Card ────────────────────────────────────────────────────
   Widget _buildUserCard(AppUser user) {
+    final currentUserId = context.read<AuthProvider>().user?.id;
     final isAdmin = user.role == 'admin';
     final displayName = user.displayName ?? user.email.split('@').first;
 
     return Card(
       elevation: AppDimensions.elevationLow,
-      margin: const EdgeInsets.symmetric(vertical: AppDimensions.xs),
+      shadowColor: AppColors.cardShadow.withValues(alpha: 0.04),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-        side: BorderSide(color: AppColors.border.withValues(alpha: 0.5), width: 0.5),
+        side: BorderSide(color: AppColors.border.withValues(alpha: 0.3), width: 0.5),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -405,14 +642,15 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
             Container(
               padding: const EdgeInsets.symmetric(horizontal: AppDimensions.md, vertical: 4),
               decoration: BoxDecoration(
-                color: isAdmin ? AppColors.primary : AppColors.border,
+                gradient: isAdmin ? AppColors.primaryGradient : AppColors.successGradient,
                 borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
               ),
               child: Text(
                 isAdmin ? 'Admin' : 'Cashier',
                 style: AppTypography.labelSmall.copyWith(
                   fontWeight: FontWeight.w600,
-                  color: isAdmin ? Colors.white : AppColors.textSecondary,
+                  color: Colors.white,
+                  fontSize: 11,
                 ),
               ),
             ),
@@ -423,9 +661,11 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
                 IconButton(
                   icon: const Icon(PhosphorIcons.pencil, size: AppDimensions.iconSmall),
                   color: AppColors.primary,
-                  onPressed: () => _showEditDialog(user),
+                  onPressed: () => _showEditDialog(user, currentUserId),
                   tooltip: 'Edit Profile',
-                  splashRadius: 20,
+                  splashRadius: 18,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 ),
                 if (!isAdmin)
                   IconButton(
@@ -433,7 +673,9 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
                     color: AppColors.warning,
                     onPressed: () => _showResetPasswordDialog(user),
                     tooltip: 'Reset Password',
-                    splashRadius: 20,
+                    splashRadius: 18,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                   ),
               ],
             ),
@@ -443,12 +685,12 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
     );
   }
 
-  // ─── Edit Dialog with URL paste ──────────────────────────────────
-  void _showEditDialog(AppUser user) {
+  // ─── Edit Dialog ──────────────────────────────────────────────────
+  void _showEditDialog(AppUser user, String? currentUserId) {
     final nameController = TextEditingController(text: user.displayName ?? '');
     String selectedRole = user.role;
+    final bool isOwnProfile = user.id == currentUserId;
 
-    // ─── Local state for avatar sources (bytes instead of File) ──
     Uint8List? selectedImageBytes;
     String? selectedImageName;
     String? pastedImageUrl;
@@ -457,7 +699,6 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setState) {
-          // Determine the avatar to display:
           Widget? avatarWidget;
           if (selectedImageBytes != null) {
             avatarWidget = CircleAvatar(
@@ -491,14 +732,22 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
 
           return AlertDialog(
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+              borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge),
             ),
+            elevation: AppDimensions.elevationHigh,
             title: Row(
               children: [
-                const Icon(PhosphorIcons.pencil, color: AppColors.primary),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+                  ),
+                  child: const Icon(PhosphorIcons.pencil, color: AppColors.primary, size: AppDimensions.iconMedium),
+                ),
                 const SizedBox(width: AppDimensions.sm),
                 Text(
-                  'Edit User',
+                  isOwnProfile ? 'Edit Your Profile' : 'Edit User',
                   style: AppTypography.headingMedium.copyWith(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
@@ -506,149 +755,179 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
                 ),
               ],
             ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // ─── Avatar ──────────────────────────────────────────
-                Stack(
-                  children: [
-                    avatarWidget,
-                    Positioned(
-                      bottom: 0,
-                      right: 0,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: const BoxDecoration(
-                          color: AppColors.primary,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          PhosphorIcons.camera,
-                          size: 16,
-                          color: Colors.white,
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // ─── Avatar ──────────────────────────────────────────
+                  Stack(
+                    children: [
+                      avatarWidget,
+                      Positioned(
+                        bottom: 0,
+                        right: 0,
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: const BoxDecoration(
+                            color: AppColors.primary,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            PhosphorIcons.camera,
+                            size: 16,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppDimensions.sm),
+                    ],
+                  ),
+                  const SizedBox(height: AppDimensions.sm),
 
-                // ─── Avatar action buttons ──────────────────────────
-                Wrap(
-                  spacing: AppDimensions.xs,
-                  runSpacing: AppDimensions.xs,
-                  children: [
-                    // Choose File
-                    ElevatedButton.icon(
-                      onPressed: () async {
-                        final result = await FilePicker.platform.pickFiles(
-                          type: FileType.image,
-                          allowMultiple: false,
-                          withData: true, // ✅ required for web
-                        );
-                        if (result != null && result.files.single.bytes != null) {
-                          final file = result.files.single;
-                          setState(() {
-                            selectedImageBytes = file.bytes;
-                            selectedImageName = file.name;
-                            pastedImageUrl = null;
-                          });
-                        }
-                      },
-                      icon: const Icon(PhosphorIcons.folderOpen, size: 14),
-                      label: const Text('Choose File'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        textStyle: AppTypography.labelMedium.copyWith(fontSize: 12),
-                      ),
-                    ),
-                    // Paste URL
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        _showPasteUrlDialog(context, (url) {
-                          setState(() {
-                            pastedImageUrl = url;
-                            selectedImageBytes = null;
-                            selectedImageName = null;
-                          });
-                        });
-                      },
-                      icon: const Icon(PhosphorIcons.link, size: 14),
-                      label: const Text('Paste URL'),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        textStyle: AppTypography.labelMedium.copyWith(fontSize: 12),
-                      ),
-                    ),
-                    // Remove avatar (set to null)
-                    if (user.avatarUrl != null || selectedImageBytes != null || pastedImageUrl != null)
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          setState(() {
-                            selectedImageBytes = null;
-                            selectedImageName = null;
-                            pastedImageUrl = null;
-                          });
+                  // ─── Avatar action buttons ──────────────────────────
+                  Wrap(
+                    spacing: AppDimensions.xs,
+                    runSpacing: AppDimensions.xs,
+                    children: [
+                      ElevatedButton.icon(
+                        onPressed: () async {
+                          final result = await FilePicker.platform.pickFiles(
+                            type: FileType.image,
+                            allowMultiple: false,
+                            withData: true,
+                          );
+                          if (result != null && result.files.single.bytes != null) {
+                            final file = result.files.single;
+                            setState(() {
+                              selectedImageBytes = file.bytes;
+                              selectedImageName = file.name;
+                              pastedImageUrl = null;
+                            });
+                          }
                         },
-                        icon: const Icon(PhosphorIcons.x, size: 14, color: Colors.red),
-                        label: const Text('Remove', style: TextStyle(color: Colors.red)),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.red,
+                        icon: const Icon(PhosphorIcons.folderOpen, size: 14),
+                        label: const Text('File'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                           textStyle: AppTypography.labelMedium.copyWith(fontSize: 12),
                         ),
                       ),
-                  ],
-                ),
-                const SizedBox(height: AppDimensions.md),
-
-                // ─── Display Name ────────────────────────────────────
-                TextFormField(
-                  controller: nameController,
-                  decoration: InputDecoration(
-                    labelText: 'Display Name',
-                    prefixIcon: const Icon(PhosphorIcons.user, size: AppDimensions.iconMedium),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-                      borderSide: BorderSide.none,
-                    ),
-                    filled: true,
-                    fillColor: AppColors.borderLight,
-                    labelStyle: AppTypography.labelMedium,
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          _showPasteUrlDialog(context, (url) {
+                            setState(() {
+                              pastedImageUrl = url;
+                              selectedImageBytes = null;
+                              selectedImageName = null;
+                            });
+                          });
+                        },
+                        icon: const Icon(PhosphorIcons.link, size: 14),
+                        label: const Text('URL'),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          textStyle: AppTypography.labelMedium.copyWith(fontSize: 12),
+                        ),
+                      ),
+                      if (user.avatarUrl != null || selectedImageBytes != null || pastedImageUrl != null)
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            setState(() {
+                              selectedImageBytes = null;
+                              selectedImageName = null;
+                              pastedImageUrl = null;
+                            });
+                          },
+                          icon: const Icon(PhosphorIcons.x, size: 14, color: AppColors.error),
+                          label: Text(
+                            'Remove',
+                            style: AppTypography.bodyMedium.copyWith(color: AppColors.error),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.error,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            textStyle: AppTypography.labelMedium.copyWith(fontSize: 12),
+                          ),
+                        ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: AppDimensions.md),
+                  const SizedBox(height: AppDimensions.md),
 
-                // ─── Role Dropdown ──────────────────────────────────
-                DropdownButtonFormField<String>(
-                  initialValue: selectedRole,
-                  items: const [
-                    DropdownMenuItem(value: 'admin', child: Text('Admin')),
-                    DropdownMenuItem(value: 'cashier', child: Text('Cashier')),
-                  ],
-                  onChanged: (value) {
-                    setState(() => selectedRole = value!);
-                  },
-                  decoration: InputDecoration(
-                    labelText: 'Role',
-                    prefixIcon: const Icon(PhosphorIcons.userCircle, size: AppDimensions.iconMedium),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-                      borderSide: BorderSide.none,
+                  // ─── Display Name ────────────────────────────────────
+                  TextFormField(
+                    controller: nameController,
+                    decoration: InputDecoration(
+                      labelText: 'Display Name',
+                      prefixIcon: const Icon(PhosphorIcons.user, size: AppDimensions.iconMedium),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                        borderSide: BorderSide.none,
+                      ),
+                      filled: true,
+                      fillColor: AppColors.surfaceVariant,
+                      labelStyle: AppTypography.labelMedium.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
                     ),
-                    filled: true,
-                    fillColor: AppColors.borderLight,
-                    labelStyle: AppTypography.labelMedium,
                   ),
-                ),
-              ],
+                  const SizedBox(height: AppDimensions.md),
+
+                  // ─── Role Dropdown ──────────────────────────────────
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedRole,
+                    items: const [
+                      DropdownMenuItem(value: 'admin', child: Text('Admin')),
+                      DropdownMenuItem(value: 'cashier', child: Text('Cashier')),
+                    ],
+                    onChanged: isOwnProfile
+                        ? null // Disable dropdown for own profile
+                        : (value) {
+                            setState(() => selectedRole = value!);
+                          },
+                    decoration: InputDecoration(
+                      labelText: isOwnProfile ? 'Role (cannot change your own)' : 'Role',
+                      prefixIcon: const Icon(PhosphorIcons.userCircle, size: AppDimensions.iconMedium),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                        borderSide: BorderSide.none,
+                      ),
+                      filled: true,
+                      fillColor: isOwnProfile
+                          ? AppColors.borderLight.withValues(alpha: 0.5)
+                          : AppColors.surfaceVariant,
+                      labelStyle: AppTypography.labelMedium.copyWith(
+                        color: isOwnProfile ? AppColors.textMuted : AppColors.textSecondary,
+                      ),
+                    ),
+                    disabledHint: Text(
+                      selectedRole.toUpperCase(),
+                      style: AppTypography.bodyMedium.copyWith(
+                        color: AppColors.textMuted,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  if (isOwnProfile)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'You cannot change your own role.',
+                        style: AppTypography.caption.copyWith(
+                          color: AppColors.warning,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.textSecondary,
+                ),
                 child: const Text('Cancel'),
               ),
               ElevatedButton(
@@ -661,12 +940,10 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
 
                   Navigator.pop(context);
 
-                  // ─── Determine final avatar URL ──────────────────
                   String? finalAvatarUrl;
                   if (pastedImageUrl != null && pastedImageUrl!.isNotEmpty) {
                     finalAvatarUrl = pastedImageUrl;
                   } else if (selectedImageBytes != null && selectedImageName != null) {
-                    // ✅ Upload using bytes + filename
                     final uploadedUrl = await _userService.uploadAvatar(
                       userId: user.id,
                       bytes: selectedImageBytes!,
@@ -677,9 +954,7 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
                       _showSnackbar('Avatar upload failed. Profile updated without image.', isError: true);
                     }
                   }
-                  // If both are null, we keep the existing avatar (or set to null if removed via button)
 
-                  // ─── Update user ──────────────────────────────────
                   await _updateUser(
                     context,
                     user.id,
@@ -711,15 +986,24 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
       context: context,
       builder: (_) => AlertDialog(
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+          borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge),
         ),
         title: Row(
           children: [
-            const Icon(PhosphorIcons.link, color: AppColors.primary),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+              ),
+              child: const Icon(PhosphorIcons.link, color: AppColors.primary, size: AppDimensions.iconMedium),
+            ),
             const SizedBox(width: AppDimensions.sm),
             Text(
               'Paste Image URL',
-              style: AppTypography.headingMedium.copyWith(fontSize: 18),
+              style: AppTypography.headingMedium.copyWith(
+                fontSize: 18,
+              ),
             ),
           ],
         ),
@@ -732,13 +1016,18 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
               borderSide: BorderSide.none,
             ),
             filled: true,
-            fillColor: AppColors.borderLight,
+            fillColor: AppColors.surfaceVariant,
+            hintStyle: AppTypography.bodyMedium.copyWith(
+              color: AppColors.textMuted,
+            ),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.textSecondary,
+            ),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
@@ -749,7 +1038,7 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
                 Navigator.pop(context);
               } else {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Please enter a valid image URL')),
+                  const SnackBar(content: Text('Please enter a valid image URL'), backgroundColor: AppColors.error),
                 );
               }
             },
@@ -764,7 +1053,7 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
     );
   }
 
-  // ─── UPDATE METHOD ──────────────────────────────────────────────────
+  // ─── Update User ──────────────────────────────────────────────────
   Future<void> _updateUser(
     BuildContext context,
     String userId,
@@ -778,7 +1067,6 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
       debugPrint('👤 New role: $role');
       debugPrint('🖼️ Avatar URL: $avatarUrl');
 
-      debugPrint('💾 Updating profile...');
       await _userService.updateProfile(
         userId,
         displayName: displayName,
@@ -787,7 +1075,6 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
       );
       debugPrint('✅ Update successful');
 
-      // ─── Update local list immediately ────────────────────────────
       final index = _users.indexWhere((u) => u.id == userId);
       if (index != -1) {
         final updatedUser = _users[index].copyWith(
@@ -799,6 +1086,8 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
         _applyFilters();
         debugPrint('✅ Local list updated');
       }
+
+      await _loadUsers(forceRefresh: true);
 
       if (context.mounted) {
         _showSnackbar('Profile updated successfully');
@@ -812,20 +1101,30 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
     }
   }
 
+  // ─── Reset Password Dialog ──────────────────────────────────────
   void _showResetPasswordDialog(AppUser user) {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+          borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge),
         ),
         title: Row(
           children: [
-            const Icon(PhosphorIcons.lock, color: AppColors.warning),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.warning.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+              ),
+              child: const Icon(PhosphorIcons.lock, color: AppColors.warning, size: AppDimensions.iconMedium),
+            ),
             const SizedBox(width: AppDimensions.sm),
             Text(
               'Reset Password',
-              style: AppTypography.headingMedium.copyWith(fontSize: 18),
+              style: AppTypography.headingMedium.copyWith(
+                fontSize: 18,
+              ),
             ),
           ],
         ),
@@ -849,14 +1148,15 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.textSecondary,
+            ),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
             onPressed: () {
               Navigator.pop(context);
               _showSnackbar('Password reset email sent (coming soon)');
-              // TODO: Implement Supabase Admin API password reset
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.error,
@@ -869,6 +1169,47 @@ class _UsersTabState extends State<UsersTab> with SingleTickerProviderStateMixin
           ),
         ],
       ),
+    );
+  }
+}
+
+// ─── Helper Classes ──────────────────────────────────────────────────
+class _SummaryItem {
+  final String title;
+  final String value;
+  final IconData icon;
+  final Gradient gradient;
+
+  const _SummaryItem({
+    required this.title,
+    required this.value,
+    required this.icon,
+    required this.gradient,
+  });
+}
+
+class _ResponsiveSummaryGrid extends StatelessWidget {
+  final List<Widget> children;
+
+  const _ResponsiveSummaryGrid({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    int crossAxisCount = 3;
+    if (screenWidth < 700) crossAxisCount = 2;
+    if (screenWidth < 450) crossAxisCount = 1;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final spacing = AppDimensions.md;
+        final width = (constraints.maxWidth - (crossAxisCount - 1) * spacing) / crossAxisCount;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: children.map((child) => SizedBox(width: width, child: child)).toList(),
+        );
+      },
     );
   }
 }

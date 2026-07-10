@@ -1,11 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+
+// Theme
 import '../../../theme/app_colors.dart';
 import '../../../theme/app_typography.dart';
 import '../../../theme/app_dimensions.dart';
+
+// Providers & Models
 import '../../../providers/product_provider.dart';
+import '../../../providers/category_provider.dart';
+import '../../../providers/supplier_provider.dart';
 import '../../../models/product.dart';
+
+// Widgets
 import 'product_detail_dialog.dart';
 import 'product_form_dialog.dart';
 import 'product_filter_dialog.dart';
@@ -24,10 +32,9 @@ class _ProductFullTableState extends State<ProductFullTable> {
   final ScrollController _verticalScroll = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   bool _showArchived = false;
-  String _searchField = 'name'; // 'name', 'category', 'barcode'
+  String _searchField = 'name';
 
-  // ─── Sorting state ──────────────────────────────────────────────
-  String _sortField = 'name'; // 'name', 'price', 'stock'
+  String _sortField = 'name';
   bool _sortAscending = true;
 
   @override
@@ -46,28 +53,36 @@ class _ProductFullTableState extends State<ProductFullTable> {
     }).join(' ');
   }
 
-  // ─── Sorting logic ──────────────────────────────────────────────
+  bool _isCategoryArchived(String categoryName, CategoryProvider categoryProvider) {
+    try {
+      final cat = categoryProvider.categories.firstWhere((c) => c.name == categoryName);
+      return cat.isArchived;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _isSupplierArchived(String supplierName, SupplierProvider supplierProvider) {
+    try {
+      final sup = supplierProvider.suppliers.firstWhere((s) => s.name == supplierName);
+      return sup.isArchived;
+    } catch (_) {
+      return false;
+    }
+  }
+
   List<Product> _sortProducts(List<Product> products) {
     final sorted = List<Product>.from(products);
     final ascending = _sortAscending;
-
     switch (_sortField) {
       case 'name':
-        sorted.sort((a, b) => ascending
-            ? a.name.compareTo(b.name)
-            : b.name.compareTo(a.name));
+        sorted.sort((a, b) => ascending ? a.name.compareTo(b.name) : b.name.compareTo(a.name));
         break;
       case 'price':
-        // Sort by product's own price
-        sorted.sort((a, b) => ascending
-            ? a.price.compareTo(b.price)
-            : b.price.compareTo(a.price));
+        sorted.sort((a, b) => ascending ? a.price.compareTo(b.price) : b.price.compareTo(a.price));
         break;
       case 'stock':
-        // Sort by combined total stock (product + variants)
-        sorted.sort((a, b) => ascending
-            ? a.totalStock.compareTo(b.totalStock)
-            : b.totalStock.compareTo(a.totalStock));
+        sorted.sort((a, b) => ascending ? a.totalStock.compareTo(b.totalStock) : b.totalStock.compareTo(a.totalStock));
         break;
       default:
         break;
@@ -75,17 +90,13 @@ class _ProductFullTableState extends State<ProductFullTable> {
     return sorted;
   }
 
-  // ─── Filter products ──────────────────────────────────────────
   List<Product> get _filteredProducts {
     return widget.products.where((p) {
-      // Archived filter
       if (_showArchived) {
         if (!p.isArchived) return false;
       } else {
         if (p.isArchived) return false;
       }
-
-      // Search filter
       final query = _searchController.text.trim().toLowerCase();
       if (query.isNotEmpty) {
         if (_searchField == 'name') {
@@ -96,12 +107,11 @@ class _ProductFullTableState extends State<ProductFullTable> {
           if (!(p.barcode?.toLowerCase().contains(query) ?? false)) return false;
         }
       }
-
       return true;
     }).toList();
   }
 
-  // ─── Actions ──────────────────────────────────────────────────
+  // ─── Dialog Helpers ──────────────────────────────────────────────
   void _showProductForm(BuildContext context, Product? product) {
     showDialog(
       context: context,
@@ -119,11 +129,29 @@ class _ProductFullTableState extends State<ProductFullTable> {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Archive Product'),
-        content: const Text('This product will be archived and hidden from the cashier dashboard.\nYou can unarchive it later.'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge)),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.warning.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(PhosphorIcons.archive, color: AppColors.warning, size: 22),
+            ),
+            const SizedBox(width: AppDimensions.sm),
+            Text('Archive Product', style: AppTypography.headingMedium.copyWith(fontSize: 18)),
+          ],
+        ),
+        content: Text(
+          'This product will be archived and hidden from the cashier dashboard.\nYou can unarchive it later.',
+          style: AppTypography.bodyMedium,
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
+            style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
             child: const Text('Cancel'),
           ),
           TextButton(
@@ -134,7 +162,7 @@ class _ProductFullTableState extends State<ProductFullTable> {
                 await provider.archiveProduct(id);
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Product archived successfully')),
+                    const SnackBar(content: Text('Product archived successfully'), backgroundColor: AppColors.success),
                   );
                 }
               } catch (e) {
@@ -145,7 +173,7 @@ class _ProductFullTableState extends State<ProductFullTable> {
                 }
               }
             },
-            style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
             child: const Text('Archive'),
           ),
         ],
@@ -157,11 +185,29 @@ class _ProductFullTableState extends State<ProductFullTable> {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Unarchive Product'),
-        content: const Text('This product will be restored and visible in the cashier dashboard.'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge)),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.success.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(PhosphorIcons.archive, color: AppColors.success, size: 22),
+            ),
+            const SizedBox(width: AppDimensions.sm),
+            Text('Unarchive Product', style: AppTypography.headingMedium.copyWith(fontSize: 18)),
+          ],
+        ),
+        content: Text(
+          'This product will be restored and visible in the cashier dashboard.',
+          style: AppTypography.bodyMedium,
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
+            style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
             child: const Text('Cancel'),
           ),
           TextButton(
@@ -172,7 +218,7 @@ class _ProductFullTableState extends State<ProductFullTable> {
                 await provider.unarchiveProduct(id);
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Product unarchived successfully')),
+                    const SnackBar(content: Text('Product unarchived successfully'), backgroundColor: AppColors.success),
                   );
                 }
               } catch (e) {
@@ -195,11 +241,29 @@ class _ProductFullTableState extends State<ProductFullTable> {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Delete Product Permanently'),
-        content: const Text('This action cannot be undone. Are you sure?'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge)),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.error.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(PhosphorIcons.trash, color: AppColors.error, size: 22),
+            ),
+            const SizedBox(width: AppDimensions.sm),
+            Text('Delete Product', style: AppTypography.headingMedium.copyWith(fontSize: 18)),
+          ],
+        ),
+        content: Text(
+          'This action cannot be undone. Are you sure you want to permanently delete this product?',
+          style: AppTypography.bodyMedium,
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
+            style: TextButton.styleFrom(foregroundColor: AppColors.textSecondary),
             child: const Text('Cancel'),
           ),
           TextButton(
@@ -210,7 +274,7 @@ class _ProductFullTableState extends State<ProductFullTable> {
                 await provider.deleteProduct(id);
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Product deleted')),
+                    const SnackBar(content: Text('Product deleted'), backgroundColor: AppColors.success),
                   );
                 }
               } catch (e) {
@@ -231,547 +295,42 @@ class _ProductFullTableState extends State<ProductFullTable> {
 
   @override
   Widget build(BuildContext context) {
-    // Apply filtering and sorting
+    final categoryProvider = Provider.of<CategoryProvider>(context);
+    final supplierProvider = Provider.of<SupplierProvider>(context);
     final filtered = _filteredProducts;
     final sorted = _sortProducts(filtered);
 
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isSmall = screenWidth < 600;
+
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: Text('All Products', style: AppTypography.headingSmall),
-        backgroundColor: AppColors.surface,
-        elevation: 0,
-        actions: [
-          IconButton(
-            icon: const Icon(PhosphorIcons.x, color: AppColors.textSecondary),
-            onPressed: () => Navigator.pop(context),
-            tooltip: 'Close',
-          ),
-        ],
-      ),
+      appBar: _buildAppBar(isSmall),
       body: Column(
         children: [
-          // ─── Search & Filter Bar ──────────────────────────────
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDimensions.md,
-              vertical: AppDimensions.sm,
-            ),
-            color: AppColors.surface,
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-                          border: Border.all(color: AppColors.border, width: 1),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _searchController,
-                                decoration: InputDecoration(
-                                  hintText: _searchField == 'name'
-                                      ? 'Search by name...'
-                                      : _searchField == 'category'
-                                          ? 'Search by category...'
-                                          : 'Search by barcode...',
-                                  prefixIcon: const Icon(
-                                    PhosphorIcons.magnifyingGlass,
-                                    color: AppColors.textMuted,
-                                    size: AppDimensions.iconMedium,
-                                  ),
-                                  suffixIcon: _searchController.text.isNotEmpty
-                                      ? IconButton(
-                                          icon: const Icon(PhosphorIcons.x, size: AppDimensions.iconMedium),
-                                          onPressed: () {
-                                            _searchController.clear();
-                                            setState(() {});
-                                          },
-                                          splashRadius: 20,
-                                        )
-                                      : null,
-                                  border: InputBorder.none,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: AppDimensions.md,
-                                    vertical: AppDimensions.md,
-                                  ),
-                                  hintStyle: AppTypography.bodyMedium,
-                                ),
-                                onChanged: (_) => setState(() {}),
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(PhosphorIcons.funnel, size: AppDimensions.iconMedium),
-                              color: AppColors.textSecondary,
-                              onPressed: () {
-                                showDialog(
-                                  context: context,
-                                  builder: (_) => ProductFilterDialog(
-                                    currentSearchField: _searchField,
-                                    onApply: (field) {
-                                      setState(() {
-                                        _searchField = field;
-                                      });
-                                    },
-                                  ),
-                                );
-                              },
-                              tooltip: 'Search filter',
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AppDimensions.md),
-                    Row(
-                      children: [
-                        Text(
-                          _showArchived ? 'Showing Archived' : 'Show Archived',
-                          style: AppTypography.labelMedium,
-                        ),
-                        Switch(
-                          value: _showArchived,
-                          onChanged: (value) => setState(() => _showArchived = value),
-                          activeThumbColor: AppColors.primary,
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppDimensions.sm),
-                Row(
-                  children: [
-                    Text(
-                      'Sort by:',
-                      style: AppTypography.labelMedium.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(width: AppDimensions.sm),
-                    DropdownButton<String>(
-                      value: _sortField,
-                      items: const [
-                        DropdownMenuItem(value: 'name', child: Text('Name')),
-                        DropdownMenuItem(value: 'price', child: Text('Price')),
-                        DropdownMenuItem(value: 'stock', child: Text('Stock')),
-                      ],
-                      onChanged: (value) => setState(() => _sortField = value!),
-                      style: AppTypography.bodyMedium.copyWith(color: AppColors.textPrimary),
-                      underline: Container(),
-                      padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm),
-                      dropdownColor: AppColors.surface,
-                      elevation: AppDimensions.elevationLow.toInt(),
-                      borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-                    ),
-                    const SizedBox(width: AppDimensions.sm),
-                    IconButton(
-                      icon: Icon(
-                        _sortAscending ? PhosphorIcons.arrowUp : PhosphorIcons.arrowDown,
-                        size: AppDimensions.iconSmall,
-                      ),
-                      color: AppColors.textSecondary,
-                      onPressed: () => setState(() => _sortAscending = !_sortAscending),
-                      tooltip: _sortAscending ? 'Ascending' : 'Descending',
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          // ─── Table ──────────────────────────────────────────────
+          // ─── Search & Filter Bar ──────────────────────────────────
+          _buildSearchAndFilterBar(isSmall),
+          // ─── Table ────────────────────────────────────────────────
           Expanded(
             child: sorted.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          _showArchived ? PhosphorIcons.archive : PhosphorIcons.package,
-                          size: 80,
-                          color: AppColors.textMuted.withValues(alpha: 0.3),
-                        ),
-                        const SizedBox(height: AppDimensions.md),
-                        Text(
-                          _showArchived
-                              ? 'No Archived Products'
-                              : _searchController.text.isNotEmpty
-                                  ? 'No Results Found'
-                                  : 'No Products',
-                          style: AppTypography.headingSmall.copyWith(
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                        const SizedBox(height: AppDimensions.sm),
-                        Text(
-                          _showArchived
-                              ? 'Archived products will appear here.'
-                              : _searchController.text.isNotEmpty
-                                  ? 'Try adjusting your search.'
-                                  : 'Add products using the "Add Product" button.',
-                          style: AppTypography.bodyMedium,
+                ? _buildEmptyState()
+                : Container(
+                    margin: const EdgeInsets.all(AppDimensions.sm),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+                      border: Border.all(color: AppColors.border.withValues(alpha: 0.3)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppColors.cardShadow.withValues(alpha: 0.04),
+                          blurRadius: 12,
+                          offset: const Offset(0, 4),
                         ),
                       ],
                     ),
-                  )
-                : Container(
-                    color: AppColors.surface,
-                    child: Scrollbar(
-                      controller: _verticalScroll,
-                      thumbVisibility: true,
-                      trackVisibility: true,
-                      child: SingleChildScrollView(
-                        controller: _verticalScroll,
-                        scrollDirection: Axis.vertical,
-                        child: Scrollbar(
-                          controller: _horizontalScroll,
-                          thumbVisibility: true,
-                          trackVisibility: true,
-                          child: SingleChildScrollView(
-                            controller: _horizontalScroll,
-                            scrollDirection: Axis.horizontal,
-                            child: Table(
-                              columnWidths: {
-                                0: const FixedColumnWidth(70),   // Image
-                                1: const FixedColumnWidth(250),  // Name
-                                2: const FixedColumnWidth(150),  // Barcode
-                                3: const FixedColumnWidth(100),  // Price
-                                4: const FixedColumnWidth(80),   // Stock
-                                5: const FixedColumnWidth(70),   // Unit
-                                6: const FixedColumnWidth(150),  // Category
-                                7: const FixedColumnWidth(150),  // Supplier
-                                8: const FixedColumnWidth(90),   // Reorder
-                                9: const FixedColumnWidth(200),  // Actions
-                              },
-                              defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-                              border: TableBorder(
-                                horizontalInside: BorderSide(
-                                  color: AppColors.border.withValues(alpha: 0.4),
-                                  width: 1,
-                                ),
-                              ),
-                              children: [
-                                // Header
-                                TableRow(
-                                  decoration: const BoxDecoration(color: Color(0xFFF1F5F9)),
-                                  children: [
-                                    _headerCell('Image', alignment: Alignment.center),
-                                    _headerCell('Product Name', alignment: Alignment.centerLeft),
-                                    _headerCell('Barcode', alignment: Alignment.centerLeft),
-                                    _headerCell('Price', alignment: Alignment.centerRight),
-                                    _headerCell('Stock', alignment: Alignment.centerRight),
-                                    _headerCell('Unit', alignment: Alignment.center),
-                                    _headerCell('Category', alignment: Alignment.center),
-                                    _headerCell('Supplier', alignment: Alignment.centerLeft),
-                                    _headerCell('Reorder', alignment: Alignment.centerRight),
-                                    _headerCell('Actions', alignment: Alignment.center),
-                                  ],
-                                ),
-                                // Data rows
-                                ...sorted.asMap().entries.map((entry) {
-                                  final index = entry.key;
-                                  final product = entry.value;
-                                  final isEven = index % 2 == 0;
-                                  final isArchived = product.isArchived;
-                                  // Use combined total stock
-                                  final totalStock = product.totalStock;
-                                  final lowStock = product.isLowStock; // uses totalStock
-                                  final hasVariants = product.hasVariants && product.variants.isNotEmpty;
-
-                                  return TableRow(
-                                    decoration: BoxDecoration(
-                                      color: isEven ? AppColors.surface : const Color(0xFFF8FAFC),
-                                    ),
-                                    children: [
-                                      // Image
-                                      Padding(
-                                        padding: const EdgeInsets.all(AppDimensions.xs),
-                                        child: _buildProductImage(product.imageUrl),
-                                      ),
-                                      // Name
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm, vertical: AppDimensions.xs),
-                                        child: Row(
-                                          children: [
-                                            if (isArchived)
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: AppDimensions.xs, vertical: 1),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.grey.shade300,
-                                                  borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-                                                ),
-                                                child: Text(
-                                                  'Archived',
-                                                  style: AppTypography.labelSmall.copyWith(
-                                                    fontSize: 9,
-                                                    color: Colors.grey.shade700,
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                              ),
-                                            if (isArchived) const SizedBox(width: AppDimensions.xs),
-                                            if (!isArchived && lowStock)
-                                              Container(
-                                                width: 6,
-                                                height: 6,
-                                                margin: const EdgeInsets.only(right: AppDimensions.xs),
-                                                decoration: const BoxDecoration(
-                                                  color: AppColors.warning,
-                                                  shape: BoxShape.circle,
-                                                ),
-                                              ),
-                                            Expanded(
-                                              child: Text(
-                                                product.name,
-                                                style: AppTypography.bodySmall.copyWith(
-                                                  fontSize: 13,
-                                                  fontWeight: isArchived ? FontWeight.w400 : FontWeight.w500,
-                                                  color: isArchived ? Colors.grey.shade600 : AppColors.textPrimary,
-                                                  decoration: isArchived ? TextDecoration.lineThrough : null,
-                                                ),
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                            if (hasVariants)
-                                              Container(
-                                                margin: const EdgeInsets.only(left: AppDimensions.xs),
-                                                padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-                                                decoration: BoxDecoration(
-                                                  color: AppColors.info.withValues(alpha: 0.1),
-                                                  borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-                                                ),
-                                                child: Text(
-                                                  '${product.variants.length} var.',
-                                                  style: AppTypography.labelSmall.copyWith(
-                                                    fontSize: 9,
-                                                    color: AppColors.info,
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                      // Barcode
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm, vertical: AppDimensions.xs),
-                                        child: Text(
-                                          product.barcode ?? '—',
-                                          style: AppTypography.bodySmall.copyWith(
-                                            fontSize: 12,
-                                            color: isArchived ? Colors.grey.shade500 : AppColors.textSecondary,
-                                          ),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      // ─── Price – product's own price ────
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm, vertical: AppDimensions.xs),
-                                        child: Align(
-                                          alignment: Alignment.centerRight,
-                                          child: Text(
-                                            '₱${product.price.toStringAsFixed(2)}',
-                                            style: AppTypography.bodySmall.copyWith(
-                                              fontSize: 13,
-                                              fontWeight: isArchived ? FontWeight.w400 : FontWeight.w600,
-                                              color: isArchived ? Colors.grey.shade600 : AppColors.textPrimary,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      // ─── Stock – combined total stock ──────
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm, vertical: AppDimensions.xs),
-                                        child: Align(
-                                          alignment: Alignment.centerRight,
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                            decoration: BoxDecoration(
-                                              color: isArchived
-                                                  ? Colors.grey.shade200
-                                                  : lowStock
-                                                      ? const Color(0xFFFEF3C7)
-                                                      : Colors.transparent,
-                                              borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-                                            ),
-                                            child: Text(
-                                              totalStock.toString(),
-                                              style: AppTypography.bodySmall.copyWith(
-                                                fontSize: 13,
-                                                fontWeight: isArchived
-                                                    ? FontWeight.normal
-                                                    : lowStock
-                                                        ? FontWeight.w600
-                                                        : FontWeight.normal,
-                                                color: isArchived
-                                                    ? Colors.grey.shade600
-                                                    : lowStock
-                                                        ? const Color(0xFFB45309)
-                                                        : AppColors.textPrimary,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      // Unit
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm, vertical: AppDimensions.xs),
-                                        child: Center(
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                            decoration: BoxDecoration(
-                                              color: isArchived
-                                                  ? Colors.grey.shade200
-                                                  : AppColors.border.withValues(alpha: 0.3),
-                                              borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-                                            ),
-                                            child: Text(
-                                              product.unitType.toUpperCase(),
-                                              style: AppTypography.labelSmall.copyWith(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w600,
-                                                color: isArchived ? Colors.grey.shade600 : AppColors.textSecondary,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      // Category
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm, vertical: AppDimensions.xs),
-                                        child: Center(
-                                          child: product.category != null && product.category!.isNotEmpty
-                                              ? Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                                  decoration: BoxDecoration(
-                                                    color: isArchived
-                                                        ? Colors.grey.shade200
-                                                        : const Color(0xFFE0F2FE),
-                                                    borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-                                                  ),
-                                                  child: Text(
-                                                    _toTitleCase(product.category!),
-                                                    style: AppTypography.labelSmall.copyWith(
-                                                      fontSize: 11,
-                                                      fontWeight: FontWeight.w500,
-                                                      color: isArchived
-                                                          ? Colors.grey.shade600
-                                                          : const Color(0xFF0369A1),
-                                                    ),
-                                                  ),
-                                                )
-                                              : Text(
-                                                  '—',
-                                                  style: AppTypography.bodySmall.copyWith(
-                                                    fontSize: 12,
-                                                    color: isArchived ? Colors.grey.shade500 : AppColors.textSecondary,
-                                                  ),
-                                                ),
-                                        ),
-                                      ),
-                                      // Supplier
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm, vertical: AppDimensions.xs),
-                                        child: Text(
-                                          product.supplierName ?? '—',
-                                          style: AppTypography.bodySmall.copyWith(
-                                            fontSize: 12,
-                                            color: isArchived ? Colors.grey.shade500 : AppColors.textSecondary,
-                                          ),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      // Reorder
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm, vertical: AppDimensions.xs),
-                                        child: Align(
-                                          alignment: Alignment.centerRight,
-                                          child: Text(
-                                            product.reorderLevel.toString(),
-                                            style: AppTypography.bodySmall.copyWith(
-                                              fontSize: 12,
-                                              color: isArchived ? Colors.grey.shade500 : AppColors.textSecondary,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      // Actions
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: AppDimensions.xs, vertical: 2),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          mainAxisAlignment: MainAxisAlignment.center,
-                                          children: [
-                                            IconButton(
-                                              icon: const Icon(PhosphorIcons.eye, size: 16),
-                                              color: AppColors.info,
-                                              onPressed: () => showDialog(
-                                                context: context,
-                                                builder: (_) => ProductDetailDialog(
-                                                  product: product,
-                                                  onEdit: () => _showProductForm(context, product),
-                                                ),
-                                              ),
-                                              splashRadius: 18,
-                                              tooltip: 'View Details',
-                                              padding: EdgeInsets.zero,
-                                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                            ),
-                                            IconButton(
-                                              icon: const Icon(PhosphorIcons.pencil, size: 16),
-                                              color: AppColors.primary,
-                                              onPressed: () => _showProductForm(context, product),
-                                              splashRadius: 18,
-                                              tooltip: 'Edit',
-                                              padding: EdgeInsets.zero,
-                                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                            ),
-                                            if (!isArchived)
-                                              IconButton(
-                                                icon: const Icon(PhosphorIcons.archive, size: 16),
-                                                color: AppColors.textSecondary,
-                                                onPressed: () => _confirmArchive(context, product.id),
-                                                splashRadius: 18,
-                                                tooltip: 'Archive',
-                                                padding: EdgeInsets.zero,
-                                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                              )
-                                            else
-                                              IconButton(
-                                                icon: const Icon(PhosphorIcons.archive, size: 16),
-                                                color: AppColors.success,
-                                                onPressed: () => _confirmUnarchive(context, product.id),
-                                                splashRadius: 18,
-                                                tooltip: 'Unarchive',
-                                                padding: EdgeInsets.zero,
-                                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                              ),
-                                            if (!isArchived)
-                                              IconButton(
-                                                icon: const Icon(PhosphorIcons.trash, size: 16),
-                                                color: AppColors.error,
-                                                onPressed: () => _confirmDelete(context, product.id),
-                                                splashRadius: 18,
-                                                tooltip: 'Delete Permanently',
-                                                padding: EdgeInsets.zero,
-                                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  );
-                                }),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+                      child: _buildTable(sorted, categoryProvider, supplierProvider, isSmall),
                     ),
                   ),
           ),
@@ -780,19 +339,496 @@ class _ProductFullTableState extends State<ProductFullTable> {
     );
   }
 
-  // ─── Widget helpers ──────────────────────────────────────────
-  Widget _headerCell(String text, {Alignment alignment = Alignment.centerLeft}) {
+  // ─── App Bar ────────────────────────────────────────────────────────
+  PreferredSizeWidget _buildAppBar(bool isSmall) {
+    return AppBar(
+      title: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: const BoxDecoration(
+              gradient: AppColors.primaryGradient,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              PhosphorIcons.table,
+              color: Colors.white,
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: AppDimensions.sm),
+          Text(
+            'All Products',
+            style: AppTypography.headingSmall.copyWith(
+              fontSize: isSmall ? 16 : 20,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(width: AppDimensions.sm),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+            ),
+            child: Text(
+              '${_filteredProducts.length}',
+              style: AppTypography.labelSmall.copyWith(
+                color: AppColors.primary,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+              ),
+            ),
+          ),
+        ],
+      ),
+      backgroundColor: AppColors.surface,
+      elevation: 0,
+      leading: IconButton(
+        icon: const Icon(PhosphorIcons.arrowLeft, color: AppColors.textSecondary),
+        onPressed: () => Navigator.pop(context),
+        tooltip: 'Back',
+      ),
+      actions: [
+        IconButton(
+          icon: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: AppColors.borderLight,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              PhosphorIcons.x,
+              color: AppColors.textSecondary,
+              size: 18,
+            ),
+          ),
+          onPressed: () => Navigator.pop(context),
+          tooltip: 'Close',
+        ),
+      ],
+    );
+  }
+
+  // ─── Search & Filter Bar ──────────────────────────────────────────
+  Widget _buildSearchAndFilterBar(bool isSmall) {
+    return Container(
+      padding: EdgeInsets.all(isSmall ? AppDimensions.sm : AppDimensions.md),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border(
+          bottom: BorderSide(color: AppColors.border.withValues(alpha: 0.3)),
+        ),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceVariant,
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+                    border: Border.all(color: AppColors.border.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _searchController,
+                          decoration: InputDecoration(
+                            hintText: _searchField == 'name'
+                                ? 'Search by name...'
+                                : _searchField == 'category'
+                                    ? 'Search by category...'
+                                    : 'Search by barcode...',
+                            prefixIcon: const Icon(
+                              PhosphorIcons.magnifyingGlass,
+                              color: AppColors.textMuted,
+                              size: AppDimensions.iconMedium,
+                            ),
+                            suffixIcon: _searchController.text.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(PhosphorIcons.x, size: AppDimensions.iconSmall),
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      setState(() {});
+                                    },
+                                    splashRadius: 20,
+                                  )
+                                : null,
+                            border: InputBorder.none,
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: isSmall ? AppDimensions.sm : AppDimensions.md,
+                              vertical: isSmall ? AppDimensions.sm : AppDimensions.md,
+                            ),
+                            hintStyle: AppTypography.bodyMedium.copyWith(
+                              fontSize: isSmall ? 12 : 14,
+                            ),
+                          ),
+                          style: AppTypography.bodyMedium.copyWith(
+                            fontSize: isSmall ? 13 : 14,
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                      IconButton(
+                        icon: Icon(
+                          PhosphorIcons.funnel,
+                          size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                        ),
+                        color: _searchField != 'name' ? AppColors.primary : AppColors.textSecondary,
+                        onPressed: () {
+                          showDialog(
+                            context: context,
+                            builder: (_) => ProductFilterDialog(
+                              currentSearchField: _searchField,
+                              onApply: (field) => setState(() => _searchField = field),
+                            ),
+                          );
+                        },
+                        tooltip: 'Search filter',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppDimensions.sm),
+              Row(
+                children: [
+                  if (!isSmall)
+                    Text(
+                      _showArchived ? 'Showing Archived' : 'Show Archived',
+                      style: AppTypography.labelMedium.copyWith(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  Switch(
+                    value: _showArchived,
+                    onChanged: (value) => setState(() => _showArchived = value),
+                    activeThumbColor: AppColors.primary,
+                    activeTrackColor: AppColors.primary.withValues(alpha: 0.3),
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: AppDimensions.xs),
+          Row(
+            children: [
+              Text(
+                'Sort by:',
+                style: AppTypography.labelMedium.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textSecondary,
+                  fontSize: isSmall ? 11 : 13,
+                ),
+              ),
+              const SizedBox(width: AppDimensions.xs),
+              DropdownButton<String>(
+                value: _sortField,
+                items: const [
+                  DropdownMenuItem(value: 'name', child: Text('Name')),
+                  DropdownMenuItem(value: 'price', child: Text('Price')),
+                  DropdownMenuItem(value: 'stock', child: Text('Stock')),
+                ],
+                onChanged: (value) => setState(() => _sortField = value!),
+                style: AppTypography.bodyMedium.copyWith(
+                  color: AppColors.textPrimary,
+                  fontSize: isSmall ? 12 : 14,
+                ),
+                underline: Container(),
+                padding: const EdgeInsets.symmetric(horizontal: AppDimensions.xs),
+                dropdownColor: AppColors.surface,
+                elevation: AppDimensions.elevationLow.toInt(),
+                borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+              ),
+              const SizedBox(width: AppDimensions.xs),
+              IconButton(
+                icon: Icon(
+                  _sortAscending ? PhosphorIcons.arrowUp : PhosphorIcons.arrowDown,
+                  size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+                ),
+                color: AppColors.textSecondary,
+                onPressed: () => setState(() => _sortAscending = !_sortAscending),
+                tooltip: _sortAscending ? 'Ascending' : 'Descending',
+                splashRadius: 20,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              ),
+              const Spacer(),
+              if (isSmall)
+                Text(
+                  _showArchived ? 'Archived' : 'Hide Archived',
+                  style: AppTypography.labelSmall.copyWith(
+                    fontSize: 10,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Empty State ───────────────────────────────────────────────────
+  Widget _buildEmptyState() {
+    final isArchivedView = _showArchived;
+    final hasSearch = _searchController.text.isNotEmpty;
+    String title;
+    String subtitle;
+    IconData icon;
+    if (isArchivedView) {
+      title = 'No Archived Products';
+      subtitle = 'Archived products will appear here.';
+      icon = PhosphorIcons.archive;
+    } else if (hasSearch) {
+      title = 'No Results Found';
+      subtitle = 'Try adjusting your search or filters.';
+      icon = PhosphorIcons.magnifyingGlass;
+    } else {
+      title = 'No Products Available';
+      subtitle = 'Add products using the "Add Product" button.';
+      icon = PhosphorIcons.package;
+    }
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: AppColors.borderLight.withValues(alpha: 0.5),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: 80, color: AppColors.textMuted.withValues(alpha: 0.4)),
+          ),
+          const SizedBox(height: AppDimensions.md),
+          Text(
+            title,
+            style: AppTypography.headingMedium.copyWith(
+              color: AppColors.textSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: AppDimensions.sm),
+          Text(
+            subtitle,
+            style: AppTypography.bodyMedium.copyWith(color: AppColors.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Table Widget ─────────────────────────────────────────────────
+  Widget _buildTable(
+    List<Product> products,
+    CategoryProvider categoryProvider,
+    SupplierProvider supplierProvider,
+    bool isSmall,
+  ) {
+    // Define fixed column widths (sum = 1400)
+    const double imageCol = 70;
+    const double nameCol = 220;
+    const double barcodeCol = 140;
+    const double priceCol = 90;
+    const double stockCol = 80;
+    const double unitCol = 70;
+    const double categoryCol = 160;
+    const double supplierCol = 160;
+    const double statusCol = 90;
+    const double reorderCol = 90;
+    const double actionsCol = 200;
+    const double totalWidth = imageCol + nameCol + barcodeCol + priceCol + stockCol +
+        unitCol + categoryCol + supplierCol + statusCol + reorderCol + actionsCol;
+
+    return Scrollbar(
+      controller: _verticalScroll,
+      thumbVisibility: true,
+      trackVisibility: true,
+      child: SingleChildScrollView(
+        controller: _verticalScroll,
+        scrollDirection: Axis.vertical,
+        child: Scrollbar(
+          controller: _horizontalScroll,
+          thumbVisibility: true,
+          trackVisibility: true,
+          child: SingleChildScrollView(
+            controller: _horizontalScroll,
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: totalWidth,
+              child: Table(
+                columnWidths: {
+                  0: FixedColumnWidth(imageCol),
+                  1: FixedColumnWidth(nameCol),
+                  2: FixedColumnWidth(barcodeCol),
+                  3: FixedColumnWidth(priceCol),
+                  4: FixedColumnWidth(stockCol),
+                  5: FixedColumnWidth(unitCol),
+                  6: FixedColumnWidth(categoryCol),
+                  7: FixedColumnWidth(supplierCol),
+                  8: FixedColumnWidth(statusCol),
+                  9: FixedColumnWidth(reorderCol),
+                  10: FixedColumnWidth(actionsCol),
+                },
+                defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                border: TableBorder(
+                  horizontalInside: BorderSide(
+                    color: AppColors.border.withValues(alpha: 0.4),
+                    width: 1,
+                  ),
+                ),
+                children: [
+                  // Header
+                  TableRow(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          AppColors.surfaceVariant,
+                          AppColors.surfaceVariant.withValues(alpha: 0.8),
+                        ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      border: const Border(
+                        bottom: BorderSide(color: AppColors.border, width: 1.5),
+                      ),
+                    ),
+                    children: [
+                      _buildHeaderCell('Image', alignment: Alignment.center, isSmall: isSmall),
+                      _buildHeaderCell('Product', alignment: Alignment.centerLeft, isSmall: isSmall),
+                      _buildHeaderCell('Barcode', alignment: Alignment.centerLeft, isSmall: isSmall),
+                      _buildHeaderCell('Price', alignment: Alignment.centerRight, isSmall: isSmall),
+                      _buildHeaderCell('Stock', alignment: Alignment.centerRight, isSmall: isSmall),
+                      _buildHeaderCell('Unit', alignment: Alignment.center, isSmall: isSmall),
+                      _buildHeaderCell('Category', alignment: Alignment.center, isSmall: isSmall),
+                      _buildHeaderCell('Supplier', alignment: Alignment.centerLeft, isSmall: isSmall),
+                      _buildHeaderCell('Status', alignment: Alignment.center, isSmall: isSmall),
+                      _buildHeaderCell('Reorder', alignment: Alignment.centerRight, isSmall: isSmall),
+                      _buildHeaderCell('Actions', alignment: Alignment.center, isSmall: isSmall),
+                    ],
+                  ),
+                  // Data rows
+                  ...products.asMap().entries.map((entry) {
+                    final index = entry.key;
+                    final product = entry.value;
+                    final isEven = index % 2 == 0;
+                    final isArchived = product.isArchived;
+                    final totalStock = product.totalStock;
+                    final lowStock = product.isLowStock;
+                    final hasVariants = product.hasVariants && product.variants.isNotEmpty;
+
+                    final bool categoryArchived = product.category != null && product.category!.isNotEmpty
+                        ? _isCategoryArchived(product.category!, categoryProvider)
+                        : false;
+                    final bool supplierArchived = product.supplierName != null && product.supplierName!.isNotEmpty
+                        ? _isSupplierArchived(product.supplierName!, supplierProvider)
+                        : false;
+
+                    String statusLabel = 'Active';
+                    Color statusColor = AppColors.success;
+                    if (isArchived) {
+                      statusLabel = 'Archived';
+                      statusColor = AppColors.textMuted;
+                    } else if (lowStock) {
+                      statusLabel = 'Low Stock';
+                      statusColor = AppColors.warning;
+                    } else if (totalStock <= 0) {
+                      statusLabel = 'Out of Stock';
+                      statusColor = AppColors.error;
+                    }
+
+                    return TableRow(
+                      decoration: BoxDecoration(
+                        color: isEven ? AppColors.surface : AppColors.surfaceVariant,
+                      ),
+                      children: [
+                        // Image
+                        _buildImageCell(product.imageUrl, isSmall),
+                        // Name
+                        _buildNameCell(
+                          product.name,
+                          isArchived: isArchived,
+                          lowStock: lowStock,
+                          hasVariants: hasVariants,
+                          variantCount: product.variants.length,
+                          isSmall: isSmall,
+                        ),
+                        // Barcode
+                        _buildTextCell(product.barcode ?? '—', isArchived: isArchived, isSmall: isSmall),
+                        // Price
+                        _buildPriceCell(product.price, isArchived: isArchived, isSmall: isSmall),
+                        // Stock
+                        _buildStockCell(totalStock, isArchived: isArchived, lowStock: lowStock, isSmall: isSmall),
+                        // Unit
+                        _buildUnitCell(product.unitType, isArchived: isArchived, isSmall: isSmall),
+                        // Category
+                        _buildCategoryCell(
+                          product.category,
+                          isArchived: isArchived,
+                          categoryArchived: categoryArchived,
+                          isSmall: isSmall,
+                        ),
+                        // Supplier
+                        _buildSupplierCell(
+                          product.supplierName,
+                          isArchived: isArchived,
+                          supplierArchived: supplierArchived,
+                          isSmall: isSmall,
+                        ),
+                        // Status
+                        _buildStatusCell(statusLabel, statusColor, isSmall),
+                        // Reorder
+                        _buildTextCell(
+                          product.reorderLevel.toString(),
+                          isArchived: isArchived,
+                          align: Alignment.centerRight,
+                          isSmall: isSmall,
+                        ),
+                        // Actions
+                        _buildActionsCell(
+                          context,
+                          product,
+                          isArchived,
+                          isSmall,
+                          onEdit: () => _showProductForm(context, product),
+                          onArchive: () => _confirmArchive(context, product.id),
+                          onUnarchive: () => _confirmUnarchive(context, product.id),
+                          onDelete: () => _confirmDelete(context, product.id),
+                        ),
+                      ],
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ─── Cell Builders ─────────────────────────────────────────────────
+  Widget _buildHeaderCell(String text, {Alignment alignment = Alignment.centerLeft, required bool isSmall}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppDimensions.md, vertical: AppDimensions.sm),
+      padding: EdgeInsets.symmetric(
+        horizontal: isSmall ? AppDimensions.xs : AppDimensions.md,
+        vertical: isSmall ? AppDimensions.xs : AppDimensions.sm,
+      ),
       child: Align(
         alignment: alignment,
         child: Text(
           text,
           style: AppTypography.labelLarge.copyWith(
-            fontWeight: FontWeight.w600,
-            color: const Color(0xFF475569),
-            fontSize: 13,
-            letterSpacing: 0.2,
+            fontWeight: FontWeight.w700,
+            color: AppColors.textSecondary,
+            fontSize: isSmall ? 10 : 12,
+            letterSpacing: 0.3,
           ),
           maxLines: 1,
           overflow: TextOverflow.visible,
@@ -802,27 +838,409 @@ class _ProductFullTableState extends State<ProductFullTable> {
     );
   }
 
-  Widget _buildProductImage(String? imageUrl) {
-    return SizedBox(
-      width: 44,
-      height: 44,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
-        child: imageUrl != null && imageUrl.isNotEmpty
-            ? Image.network(
-                imageUrl,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _placeholderImage(),
-              )
-            : _placeholderImage(),
+  Widget _buildImageCell(String? imageUrl, bool isSmall) {
+    return Padding(
+      padding: const EdgeInsets.all(AppDimensions.xs),
+      child: SizedBox(
+        width: isSmall ? 36 : 44,
+        height: isSmall ? 36 : 44,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+          child: imageUrl != null && imageUrl.isNotEmpty
+              ? Image.network(
+                  imageUrl,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => _buildPlaceholder(isSmall),
+                )
+              : _buildPlaceholder(isSmall),
+        ),
       ),
     );
   }
 
-  Widget _placeholderImage() {
+  Widget _buildPlaceholder(bool isSmall) {
     return Container(
       color: AppColors.borderLight,
-      child: const Icon(PhosphorIcons.image, color: AppColors.textMuted, size: AppDimensions.iconMedium),
+      child: Icon(
+        PhosphorIcons.image,
+        color: AppColors.textMuted,
+        size: isSmall ? AppDimensions.iconSmall : AppDimensions.iconMedium,
+      ),
     );
   }
+
+  Widget _buildNameCell(
+    String name, {
+    required bool isArchived,
+    required bool lowStock,
+    required bool hasVariants,
+    required int variantCount,
+    required bool isSmall,
+  }) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSmall ? AppDimensions.xs : AppDimensions.sm,
+        vertical: AppDimensions.xs,
+      ),
+      child: Row(
+        children: [
+          if (isArchived)
+            _buildStatusChip('Archived', AppColors.textMuted, isSmall),
+          if (isArchived) const SizedBox(width: AppDimensions.xs),
+          if (!isArchived && lowStock)
+            Container(
+              width: isSmall ? 5 : 6,
+              height: isSmall ? 5 : 6,
+              margin: const EdgeInsets.only(right: AppDimensions.xs),
+              decoration: const BoxDecoration(
+                color: AppColors.warning,
+                shape: BoxShape.circle,
+              ),
+            ),
+          Expanded(
+            child: Text(
+              name,
+              style: AppTypography.bodySmall.copyWith(
+                fontSize: isSmall ? 12 : 13,
+                fontWeight: isArchived ? FontWeight.w400 : FontWeight.w600,
+                color: isArchived ? AppColors.textMuted : AppColors.textPrimary,
+                decoration: isArchived ? TextDecoration.lineThrough : null,
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (hasVariants)
+            Container(
+              margin: const EdgeInsets.only(left: AppDimensions.xs),
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+              decoration: BoxDecoration(
+                color: AppColors.info.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+              ),
+              child: Text(
+                '$variantCount var.',
+                style: AppTypography.labelSmall.copyWith(
+                  fontSize: isSmall ? 8 : 9,
+                  color: AppColors.info,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTextCell(
+    String text, {
+    bool isArchived = false,
+    Alignment align = Alignment.centerLeft,
+    required bool isSmall,
+  }) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSmall ? AppDimensions.xs : AppDimensions.sm,
+        vertical: AppDimensions.xs,
+      ),
+      child: Align(
+        alignment: align,
+        child: Text(
+          text,
+          style: AppTypography.bodySmall.copyWith(
+            fontSize: isSmall ? 11 : 12,
+            color: isArchived ? AppColors.textMuted : AppColors.textSecondary,
+            decoration: isArchived ? TextDecoration.lineThrough : null,
+          ),
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPriceCell(double price, {bool isArchived = false, required bool isSmall}) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSmall ? AppDimensions.xs : AppDimensions.sm,
+        vertical: AppDimensions.xs,
+      ),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: Text(
+          '₱${price.toStringAsFixed(2)}',
+          style: AppTypography.bodySmall.copyWith(
+            fontSize: isSmall ? 12 : 13,
+            fontWeight: isArchived ? FontWeight.w400 : FontWeight.w600,
+            color: isArchived ? AppColors.textMuted : AppColors.textPrimary,
+            decoration: isArchived ? TextDecoration.lineThrough : null,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStockCell(int stock, {bool isArchived = false, bool lowStock = false, required bool isSmall}) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSmall ? AppDimensions.xs : AppDimensions.sm,
+        vertical: AppDimensions.xs,
+      ),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+          decoration: BoxDecoration(
+            color: isArchived
+                ? AppColors.borderLight
+                : lowStock
+                    ? AppColors.warning.withValues(alpha: 0.15)
+                    : Colors.transparent,
+            borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+          ),
+          child: Text(
+            stock.toString(),
+            style: AppTypography.bodySmall.copyWith(
+              fontSize: isSmall ? 12 : 13,
+              fontWeight: isArchived
+                  ? FontWeight.normal
+                  : lowStock
+                      ? FontWeight.w700
+                      : FontWeight.normal,
+              color: isArchived
+                  ? AppColors.textMuted
+                  : lowStock
+                      ? AppColors.warning
+                      : AppColors.textPrimary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUnitCell(String unit, {bool isArchived = false, required bool isSmall}) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSmall ? AppDimensions.xs : AppDimensions.sm,
+        vertical: AppDimensions.xs,
+      ),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+          decoration: BoxDecoration(
+            color: isArchived ? AppColors.borderLight : AppColors.border.withValues(alpha: 0.3),
+            borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+          ),
+          child: Text(
+            unit.toUpperCase(),
+            style: AppTypography.labelSmall.copyWith(
+              fontSize: isSmall ? 9 : 10,
+              fontWeight: FontWeight.w600,
+              color: isArchived ? AppColors.textMuted : AppColors.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCategoryCell(
+    String? category, {
+    bool isArchived = false,
+    bool categoryArchived = false,
+    required bool isSmall,
+  }) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSmall ? AppDimensions.xs : AppDimensions.sm,
+        vertical: AppDimensions.xs,
+      ),
+      child: Center(
+        child: category != null && category.isNotEmpty
+            ? Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                decoration: BoxDecoration(
+                  color: categoryArchived ? AppColors.borderLight : AppColors.info.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+                ),
+                child: Text(
+                  categoryArchived ? '${_toTitleCase(category)} (Archived)' : _toTitleCase(category),
+                  style: AppTypography.labelSmall.copyWith(
+                    fontSize: isSmall ? 10 : 11,
+                    fontWeight: FontWeight.w500,
+                    color: categoryArchived ? AppColors.textMuted : AppColors.info,
+                    decoration: categoryArchived ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+              )
+            : Text(
+                '—',
+                style: AppTypography.bodySmall.copyWith(
+                  fontSize: isSmall ? 11 : 12,
+                  color: isArchived ? AppColors.textMuted : AppColors.textSecondary,
+                ),
+              ),
+      ),
+    );
+  }
+
+  Widget _buildSupplierCell(
+    String? supplier, {
+    bool isArchived = false,
+    bool supplierArchived = false,
+    required bool isSmall,
+  }) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSmall ? AppDimensions.xs : AppDimensions.sm,
+        vertical: AppDimensions.xs,
+      ),
+      child: Text(
+        supplierArchived ? '${supplier ?? '—'} (Archived)' : supplier ?? '—',
+        style: AppTypography.bodySmall.copyWith(
+          fontSize: isSmall ? 11 : 12,
+          color: supplierArchived
+              ? AppColors.textMuted
+              : isArchived
+                  ? AppColors.textMuted
+                  : AppColors.textSecondary,
+          decoration: supplierArchived ? TextDecoration.lineThrough : null,
+        ),
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+
+  Widget _buildStatusCell(String label, Color color, bool isSmall) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSmall ? AppDimensions.xs : AppDimensions.sm,
+        vertical: AppDimensions.xs,
+      ),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+            border: Border.all(color: color.withValues(alpha: 0.3), width: 0.5),
+          ),
+          child: Text(
+            label,
+            style: AppTypography.labelSmall.copyWith(
+              fontWeight: FontWeight.w700,
+              color: color,
+              fontSize: isSmall ? 9 : 10,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusChip(String label, Color color, bool isSmall) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+      ),
+      child: Text(
+        label,
+        style: AppTypography.labelSmall.copyWith(
+          fontSize: isSmall ? 8 : 9,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionsCell(
+    BuildContext context,
+    Product product,
+    bool isArchived,
+    bool isSmall, {
+    required VoidCallback onEdit,
+    required VoidCallback onArchive,
+    required VoidCallback onUnarchive,
+    required VoidCallback onDelete,
+  }) {
+    final iconSize = isSmall ? 14.0 : 16.0;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppDimensions.xs, vertical: 2),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          _actionButton(
+            icon: PhosphorIcons.eye,
+            color: AppColors.info,
+            onPressed: () => showDialog(
+              context: context,
+              builder: (_) => ProductDetailDialog(
+                product: product,
+                onEdit: onEdit,
+              ),
+            ),
+            tooltip: 'View Details',
+            iconSize: iconSize,
+          ),
+          _actionButton(
+            icon: PhosphorIcons.pencil,
+            color: AppColors.primary,
+            onPressed: onEdit,
+            tooltip: 'Edit',
+            iconSize: iconSize,
+          ),
+          if (!isArchived)
+            _actionButton(
+              icon: PhosphorIcons.archive,
+              color: AppColors.textSecondary,
+              onPressed: onArchive,
+              tooltip: 'Archive',
+              iconSize: iconSize,
+            )
+          else
+            _actionButton(
+              icon: PhosphorIcons.archive,
+              color: AppColors.success,
+              onPressed: onUnarchive,
+              tooltip: 'Unarchive',
+              iconSize: iconSize,
+            ),
+          if (!isArchived)
+            _actionButton(
+              icon: PhosphorIcons.trash,
+              color: AppColors.error,
+              onPressed: onDelete,
+              tooltip: 'Delete Permanently',
+              iconSize: iconSize,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _actionButton({
+    required IconData icon,
+    required Color color,
+    required VoidCallback onPressed,
+    required String tooltip,
+    required double iconSize,
+  }) {
+    return IconButton(
+      icon: Icon(icon, size: iconSize),
+      color: color,
+      onPressed: onPressed,
+      splashRadius: 18,
+      tooltip: tooltip,
+      padding: EdgeInsets.zero,
+      constraints: BoxConstraints(
+        minWidth: isSmall ? 24 : 28,
+        minHeight: isSmall ? 24 : 28,
+      ),
+    );
+  }
+
+  bool get isSmall => MediaQuery.of(context).size.width < 600;
 }

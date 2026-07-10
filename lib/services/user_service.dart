@@ -54,9 +54,14 @@ class UserService {
     String? phone,
     String? role,
   }) async {
-    try {
-      debugPrint('📝 Updating profile for user: $userId');
+    // ✅ Guard: prevent currently logged-in user from changing their own role
+    final currentUserId = _supabase.auth.currentUser?.id;
+    if (role != null && currentUserId == userId) {
+      debugPrint('🚫 Blocked attempt to change own role to "$role" for user $userId');
+      throw Exception('You cannot change your own role.');
+    }
 
+    try {
       final data = <String, dynamic>{};
       if (displayName != null && displayName.isNotEmpty) {
         data['display_name'] = displayName;
@@ -71,10 +76,14 @@ class UserService {
         data['role'] = role;
       }
 
-      // Always update the `updated_at` timestamp
+      if (data.isEmpty) {
+        debugPrint('ℹ️ No fields to update for user $userId');
+        return;
+      }
+
       data['updated_at'] = DateTime.now().toIso8601String();
 
-      debugPrint('📦 Update data: $data');
+      debugPrint('📦 Updating profile for user $userId with data: $data');
 
       await _supabase
           .from('profiles')
@@ -110,7 +119,19 @@ class UserService {
     }
   }
 
-  // ─── Avatar upload (web‑compatible: bytes + filename) ──────────
+  // ─── Delete a user profile (admin only) ──────────────────────────
+  Future<void> deleteUser(String userId) async {
+    try {
+      debugPrint('🗑️ Deleting user profile: $userId');
+      await _supabase.from('profiles').delete().eq('id', userId);
+      debugPrint('✅ User profile deleted');
+    } catch (e) {
+      debugPrint('❌ Delete user error: $e');
+      rethrow;
+    }
+  }
+
+  // ─── Avatar upload ──────────────────────────────────────────────
   Future<String?> uploadAvatar({
     required String userId,
     required Uint8List bytes,
@@ -137,6 +158,94 @@ class UserService {
     } catch (e) {
       debugPrint('❌ Avatar upload error: $e');
       return null;
+    }
+  }
+
+  // ─── Update last_login_at on login ──────────────────────────────
+  Future<void> updateLastLogin(String userId) async {
+    try {
+      await _supabase
+          .from('profiles')
+          .update({
+            'last_login_at': DateTime.now().toUtc().toIso8601String(),
+          })
+          .eq('id', userId);
+      debugPrint('✅ Updated last_login_at for user $userId');
+    } catch (e) {
+      debugPrint('❌ Failed to update last_login_at: $e');
+    }
+  }
+
+  // ─── Clear last_login_at on logout ──────────────────────────────
+  Future<void> clearLastLogin(String userId) async {
+    try {
+      await _supabase
+          .from('profiles')
+          .update({'last_login_at': null})
+          .eq('id', userId);
+      debugPrint('✅ Cleared last_login_at for user $userId');
+    } catch (e) {
+      debugPrint('❌ Failed to clear last_login_at: $e');
+    }
+  }
+
+  // ─── Update last_activity_at (for online status) ───────────────────
+  Future<void> updateLastActivity(String userId) async {
+    try {
+      await _supabase
+          .from('profiles')
+          .update({
+            'last_activity_at': DateTime.now().toUtc().toIso8601String(),
+          })
+          .eq('id', userId);
+      debugPrint('✅ Updated last_activity_at for user $userId');
+    } catch (e) {
+      debugPrint('❌ Failed to update last_activity_at: $e');
+    }
+  }
+
+  // ─── Clear last_activity_at (on logout) ────────────────────────────
+  Future<void> clearLastActivity(String userId) async {
+    try {
+      await _supabase
+          .from('profiles')
+          .update({'last_activity_at': null})
+          .eq('id', userId);
+      debugPrint('✅ Cleared last_activity_at for user $userId');
+    } catch (e) {
+      debugPrint('❌ Failed to clear last_activity_at: $e');
+    }
+  }
+
+  // ─── Get last viewed stock movements timestamp ──────────────────
+  Future<DateTime?> getLastViewedStockMovements(String userId) async {
+    try {
+      final response = await _supabase
+          .from('profiles')
+          .select('last_viewed_stock_movements_at')
+          .eq('id', userId)
+          .maybeSingle();
+      if (response == null) return null;
+      final timestamp = response['last_viewed_stock_movements_at'] as String?;
+      return timestamp != null ? DateTime.parse(timestamp).toLocal() : null;
+    } catch (e) {
+      debugPrint('❌ getLastViewedStockMovements error: $e');
+      return null;
+    }
+  }
+
+  // ─── Update last viewed stock movements timestamp ────────────────
+  Future<void> updateLastViewedStockMovements(String userId) async {
+    try {
+      await _supabase
+          .from('profiles')
+          .update({
+            'last_viewed_stock_movements_at': DateTime.now().toUtc().toIso8601String(),
+          })
+          .eq('id', userId);
+      debugPrint('✅ Updated last_viewed_stock_movements_at for user $userId');
+    } catch (e) {
+      debugPrint('❌ updateLastViewedStockMovements error: $e');
     }
   }
 }

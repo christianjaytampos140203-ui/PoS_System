@@ -7,6 +7,7 @@ class Supplier {
   final String? address;
   final DateTime createdAt;
   final String? avatarUrl;
+  final bool isArchived; // NEW
 
   Supplier({
     required this.id,
@@ -17,6 +18,7 @@ class Supplier {
     this.address,
     required this.createdAt,
     this.avatarUrl,
+    this.isArchived = false,
   });
 
   factory Supplier.fromJson(Map<String, dynamic> json) => Supplier(
@@ -28,6 +30,7 @@ class Supplier {
         address: json['address'] as String?,
         createdAt: DateTime.parse(json['created_at'] as String),
         avatarUrl: json['avatar_url'] as String?,
+        isArchived: json['is_archived'] as bool? ?? false,
       );
 
   Map<String, dynamic> toJson() => {
@@ -39,6 +42,7 @@ class Supplier {
         'address': address,
         'created_at': createdAt.toIso8601String(),
         'avatar_url': avatarUrl,
+        'is_archived': isArchived,
       };
 
   Supplier copyWith({
@@ -50,6 +54,7 @@ class Supplier {
     String? address,
     DateTime? createdAt,
     String? avatarUrl,
+    bool? isArchived,
   }) {
     return Supplier(
       id: id ?? this.id,
@@ -60,6 +65,7 @@ class Supplier {
       address: address ?? this.address,
       createdAt: createdAt ?? this.createdAt,
       avatarUrl: avatarUrl ?? this.avatarUrl,
+      isArchived: isArchived ?? this.isArchived,
     );
   }
 }
