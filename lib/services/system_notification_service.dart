@@ -7,25 +7,25 @@ class SystemNotificationService {
   final SupabaseClient _supabase = Supabase.instance.client;
 
   /// Fetch all notifications for the current user.
-Future<List<SystemNotification>> fetchNotifications(
-  String userId, {
-  int limit = 50,
-}) async {
-  try {
-    final response = await _supabase
-        .from('system_notifications')
-        .select()
-        .eq('user_id', userId)
-        .order('created_at', ascending: false)
-        .limit(limit);
-    return (response as List)
-        .map((json) => SystemNotification.fromJson(json))
-        .toList();
-  } catch (e) {
-    debugPrint('❌ fetchNotifications error: $e');
-    rethrow;
+  Future<List<SystemNotification>> fetchNotifications(
+    String userId, {
+    int limit = 50,
+  }) async {
+    try {
+      final response = await _supabase
+          .from('system_notifications')
+          .select()
+          .eq('user_id', userId)
+          .order('created_at', ascending: false)
+          .limit(limit);
+      return (response as List)
+          .map((json) => SystemNotification.fromJson(json))
+          .toList();
+    } catch (e) {
+      debugPrint('❌ fetchNotifications error: $e');
+      rethrow;
+    }
   }
-}
 
   /// Mark a single notification as read.
   Future<void> markAsRead(String notificationId) async {
@@ -60,6 +60,9 @@ Future<List<SystemNotification>> fetchNotifications(
     required String message,
     String icon = 'bell',
     String color = 'primary',
+    String? entityType,
+    String? entityId,
+    Map<String, dynamic>? metadata,
   }) async {
     try {
       final data = {
@@ -69,6 +72,9 @@ Future<List<SystemNotification>> fetchNotifications(
         'icon': icon,
         'color': color,
         'is_read': false,
+        'entity_type': entityType,
+        'entity_id': entityId,
+        'metadata': metadata,
       };
       final response = await _supabase
           .from('system_notifications')
@@ -96,7 +102,6 @@ Future<List<SystemNotification>> fetchNotifications(
   }
 
   /// Count unread notifications for the user.
-  /// ✅ FIXED: Removed unsupported 'count' parameter and used list length.
   Future<int> countUnread(String userId) async {
     try {
       final response = await _supabase

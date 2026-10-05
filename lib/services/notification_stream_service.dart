@@ -1,6 +1,5 @@
 // lib/services/notification_stream_service.dart
 import 'dart:async';
-import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:audioplayers/audioplayers.dart';
 import '../models/system_notification.dart';
@@ -29,7 +28,7 @@ class NotificationStreamService {
   RealtimeChannel? _channel;
   bool _isDisposed = false;
   Timer? _debounceTimer;
-  bool _skipNextRefresh = false; // Prevents double refresh after local add
+  bool _skipNextRefresh = false;
 
   // ─── Getters ──────────────────────────────────────────────────────
   List<SystemNotification> get notifications => List.unmodifiable(_notifications);
@@ -59,7 +58,7 @@ class NotificationStreamService {
       _notifications = await _service.fetchNotifications(_currentUserId!, limit: 50);
       _controller.add(_notifications);
     } catch (e) {
-      debugPrint('❌ Load notifications error: $e');
+      // silent
     }
   }
 
@@ -67,23 +66,21 @@ class NotificationStreamService {
   Future<void> _playNotificationSound() async {
     try {
       await _audioPlayer.play(AssetSource(_notificationSound));
-      debugPrint('🔊 Notification sound played');
     } catch (e) {
-      debugPrint('⚠️ Failed to play notification sound: $e');
+      // silent
     }
   }
 
   // ─── Refresh (used by real‑time) ──────────────────────────────────
   Future<void> _refresh() async {
     if (_currentUserId == null || _skipNextRefresh) {
-      _skipNextRefresh = false; // reset the flag
+      _skipNextRefresh = false;
       return;
     }
 
     try {
       final fresh = await _service.fetchNotifications(_currentUserId!, limit: 50);
 
-      // Detect meaningful changes: different count, new IDs, or unread count changed
       final oldIds = _notifications.map((n) => n.id).toSet();
       final newIds = fresh.map((n) => n.id).toSet();
       final oldUnread = _notifications.where((n) => !n.isRead).length;
@@ -96,14 +93,10 @@ class NotificationStreamService {
       if (hasChanges) {
         _notifications = fresh;
         _controller.add(_notifications);
-        debugPrint('📬 Notifications updated: ${_notifications.length} total, $unreadCount unread');
-        // Play sound when new notifications arrive
         await _playNotificationSound();
-      } else {
-        debugPrint('⏭️ No changes to notifications – skipping rebuild');
       }
     } catch (e) {
-      debugPrint('❌ Refresh error: $e');
+      // silent
     }
   }
 
@@ -125,21 +118,16 @@ class NotificationStreamService {
             value: _currentUserId!,
           ),
           callback: (_) {
-            debugPrint('🔔 New notification received');
             _scheduleRefresh();
           },
         )
         .subscribe((status, [error]) {
           if (error != null) {
-            debugPrint('❌ Real‑time error: $error');
-            // Retry after a delay if not disposed
             Future.delayed(const Duration(seconds: 10), () {
               if (!_isDisposed && _channel != null) {
                 _channel?.subscribe();
               }
             });
-          } else {
-            debugPrint('✅ Subscribed to notifications');
           }
         });
   }
@@ -160,7 +148,7 @@ class NotificationStreamService {
         _controller.add(_notifications);
       }
     } catch (e) {
-      debugPrint('❌ markAsRead error: $e');
+      // silent
     }
   }
 
@@ -171,23 +159,22 @@ class NotificationStreamService {
       _notifications = _notifications.map((n) => n.copyWith(isRead: true)).toList();
       _controller.add(_notifications);
     } catch (e) {
-      debugPrint('❌ markAllAsRead error: $e');
+      // silent
     }
   }
 
   // ─── Add notification (used by other providers) ────────────────────
-  /// Adds a new notification to the database and updates the stream.
-  /// The `_skipNextRefresh` flag prevents the real‑time callback from
-  /// triggering an extra refresh immediately after this local insert.
   Future<void> addNotification({
     required String title,
     required String message,
     String icon = 'bell',
     String color = 'primary',
+    String? entityType,
+    String? entityId,
+    Map<String, dynamic>? metadata,
   }) async {
     if (_currentUserId == null) return;
 
-    // Prevent the upcoming real‑time INSERT event from causing a refresh
     _skipNextRefresh = true;
 
     try {
@@ -197,24 +184,22 @@ class NotificationStreamService {
         message: message,
         icon: icon,
         color: color,
+        entityType: entityType,
+        entityId: entityId,
+        metadata: metadata,
       );
 
-      // Insert at the top and keep only the latest 50
       _notifications.insert(0, newNotification);
       if (_notifications.length > 50) _notifications.removeLast();
 
       _controller.add(_notifications);
-      debugPrint('🔔 Local notification added: $title');
-      // Play sound for local notifications as well
       await _playNotificationSound();
 
-      // Re‑enable refresh after a short delay (in case of multiple rapid events)
       Future.delayed(const Duration(milliseconds: 1500), () {
         _skipNextRefresh = false;
       });
     } catch (e) {
-      _skipNextRefresh = false; // reset on error
-      debugPrint('❌ addNotification error: $e');
+      _skipNextRefresh = false;
     }
   }
 }

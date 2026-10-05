@@ -9,10 +9,14 @@ import '../services/product_service.dart';
 import '../services/stock_movement_service.dart';
 import '../providers/notification_provider.dart';
 import '../services/notification_service_locator.dart';
+import '../services/low_stock_notifier.dart';
+import '../utils/logger.dart';
 
 class ProductProvider extends ChangeNotifier {
   final ProductService _service = ProductService();
   late final StockMovementService _movementService;
+  final LowStockNotifier _lowStockNotifier = LowStockNotifier();
+
   List<Product> _products = [];
   bool _isLoading = false;
   String? _error;
@@ -63,7 +67,6 @@ class ProductProvider extends ChangeNotifier {
           schema: 'public',
           table: 'products',
           callback: (payload) {
-            debugPrint('🔄 Realtime event on products: ${payload.eventType}');
             _scheduleRefresh();
           },
         )
@@ -72,20 +75,16 @@ class ProductProvider extends ChangeNotifier {
           schema: 'public',
           table: 'product_variants',
           callback: (payload) {
-            debugPrint('🔄 Realtime event on product_variants: ${payload.eventType}');
             _scheduleRefresh();
           },
         )
         .subscribe((status, [error]) {
           if (error != null) {
-            debugPrint('❌ Realtime subscription error: $error');
             Future.delayed(const Duration(seconds: 5), () {
               if (_channel != null) {
                 _channel?.subscribe();
               }
             });
-          } else {
-            debugPrint('✅ Realtime subscribed to products and product_variants');
           }
         });
   }
@@ -96,23 +95,17 @@ class ProductProvider extends ChangeNotifier {
   }
 
   // ─── Helper: Compute hash for change detection ──────────────────
-  // 🔥 FIX: Include stock, price, name, and other mutable fields
-  // so that any product change triggers a UI refresh.
   String _computeHash(List<Product> products) {
     final buffer = StringBuffer();
-    // Sort products by ID for deterministic order
     final sortedProducts = List<Product>.from(products)..sort((a, b) => a.id.compareTo(b.id));
 
     for (final product in sortedProducts) {
-      // Include product fields that can change
-      buffer.write('${product.id}|${product.stock}|${product.price}|${product.name}|${product.isArchived}|${product.reorderLevel}');
-      // Sort variants by ID
+      buffer.write('${product.id}|${product.stock}|${product.price}|${product.name}|${product.isArchived}|${product.reorderLevel}|${product.version}');
       final sortedVariants = List<ProductVariant>.from(product.variants)..sort((a, b) => a.id.compareTo(b.id));
       for (final variant in sortedVariants) {
-        // Include variant mutable fields
-        buffer.write('|${variant.id}|${variant.stock}|${variant.price}|${variant.variantName}|${variant.isArchived}|${variant.reorderLevel}');
+        buffer.write('|${variant.id}|${variant.stock}|${variant.price}|${variant.variantName}|${variant.isArchived}|${variant.reorderLevel}|${variant.version}');
       }
-      buffer.write(';'); // separator between products
+      buffer.write(';');
     }
     return buffer.toString();
   }
@@ -138,20 +131,13 @@ class ProductProvider extends ChangeNotifier {
         _products = deduped;
         _currentHash = newHash;
         notifyListeners();
-        debugPrint('📬 Products updated: ${_products.length} total');
-      } else {
-        debugPrint('⏭️ No product changes – skipping rebuild');
       }
     } catch (e) {
-      debugPrint('Realtime refresh error: $e');
+      debugPrint('⚠️ Refresh error: $e');
     }
   }
 
-  /// Load products. If `forceRefresh` is false and products are already loaded,
-  /// the method returns immediately only if the requested includeArchived matches
-  /// the current setting.
   Future<void> loadProducts({bool includeArchived = false, bool forceRefresh = false}) async {
-    // Skip only if we already have data and the requested includeArchived matches the current setting.
     if (!forceRefresh && _products.isNotEmpty && _includeArchived == includeArchived) {
       return;
     }
@@ -188,7 +174,6 @@ class ProductProvider extends ChangeNotifier {
       }
       return product;
     } catch (e) {
-      debugPrint('❌ fetchProduct error: $e');
       return null;
     }
   }
@@ -198,7 +183,7 @@ class ProductProvider extends ChangeNotifier {
     try {
       await recordFn();
     } catch (e) {
-      debugPrint('⚠️ Movement recording failed (non‑critical): $e');
+      // silent
     }
   }
 
@@ -311,6 +296,31 @@ class ProductProvider extends ChangeNotifier {
     return notes.join('; ');
   }
 
+  // ─── NEW: Helper to send low‑stock notifications ──────────────
+  Future<void> _notifyStockChange({
+    required int oldStock,
+    required int newStock,
+    required int reorderLevel,
+    required String productName,
+    String? variantName,
+    required String productId,
+    String? variantId,
+  }) async {
+    try {
+      await _lowStockNotifier.checkAndNotify(
+        oldStock: oldStock,
+        newStock: newStock,
+        reorderLevel: reorderLevel,
+        productName: productName,
+        variantName: variantName,
+        productId: productId,
+        variantId: variantId,
+      );
+    } catch (e) {
+      // silent
+    }
+  }
+
   // ─── Product CRUD ──────────────────────────────────────────────────
 
   Future<void> addProduct(Product product) async {
@@ -340,7 +350,7 @@ class ProductProvider extends ChangeNotifier {
           color: 'success',
         );
       } catch (e) {
-        debugPrint('⚠️ Failed to add product notification: $e');
+        // silent
       }
     } catch (e) {
       _error = e.toString();
@@ -358,16 +368,17 @@ class ProductProvider extends ChangeNotifier {
   }) async {
     _setLoading(true);
     try {
+      // Get old product for change detection (with current version)
       final oldProduct = _products.firstWhere(
         (p) => p.id == product.id,
         orElse: () => product,
       );
 
-      debugPrint('🔍 Old product: price=${oldProduct.price}, stock=${oldProduct.stock}');
-      debugPrint('🔍 New product: price=${product.price}, stock=${product.stock}');
-
+      // The service will auto-retry on version conflict
       final updated = await _service.updateProduct(product);
       final deduped = _deduplicateProductVariants(updated);
+      
+      // Update local list
       final index = _products.indexWhere((p) => p.id == product.id);
       if (index != -1) {
         _products[index] = deduped;
@@ -382,14 +393,10 @@ class ProductProvider extends ChangeNotifier {
       final hasNameChange = oldProduct.name != deduped.name;
 
       if (recordMovement) {
-        debugPrint('🔍 Changes: stock=$hasStockChange, price=$hasPriceChange, name=$hasNameChange');
-
         if (hasStockChange || hasPriceChange || hasNameChange) {
           final diff = deduped.stock - oldProduct.stock;
           final type = movementTypeOverride ?? 'adjustment';
           final note = movementNotes ?? _buildProductChangeNote(oldProduct, deduped);
-
-          debugPrint('📦 Recording movement: type=$type, diff=$diff, note=$note');
 
           if (type == 'sale') {
             await _safeRecord(() => _movementService.recordSale(
@@ -410,10 +417,18 @@ class ProductProvider extends ChangeNotifier {
                   notes: note,
                 ));
           }
-          debugPrint('✅ Movement recorded for product: ${deduped.name}');
-        } else {
-          debugPrint('ℹ️ No changes detected – skipping movement.');
         }
+      }
+
+      // ─── Low‑stock notification if stock changed ──────────────
+      if (hasStockChange) {
+        await _notifyStockChange(
+          oldStock: oldProduct.stock,
+          newStock: deduped.stock,
+          reorderLevel: deduped.reorderLevel,
+          productName: deduped.name,
+          productId: deduped.id,
+        );
       }
 
       notifyListeners();
@@ -437,12 +452,12 @@ class ProductProvider extends ChangeNotifier {
             color: 'info',
           );
         } catch (e) {
-          debugPrint('⚠️ Failed to add product update notification: $e');
+          // silent
         }
       }
-    } catch (e) {
+    } on Exception catch (e) {
+      // If conflict persists after retry, show user-friendly error
       _error = e.toString();
-      debugPrint('❌ updateProduct error: $e');
       rethrow;
     } finally {
       _setLoading(false);
@@ -453,15 +468,13 @@ class ProductProvider extends ChangeNotifier {
   Future<void> recordPriceChange(String productId, double oldPrice, double newPrice) async {
     try {
       final note = 'Price: ₱${oldPrice.toStringAsFixed(2)} → ₱${newPrice.toStringAsFixed(2)}';
-      debugPrint('📝 Recording price change: $note');
       await _movementService.recordAdjustment(
         productId,
         0,
         notes: note,
       );
-      debugPrint('✅ Price change recorded');
     } catch (e) {
-      debugPrint('❌ recordPriceChange error: $e');
+      // silent
     }
   }
 
@@ -490,7 +503,6 @@ class ProductProvider extends ChangeNotifier {
           _setLoading(false);
           return finalVariant;
         } catch (uploadError) {
-          debugPrint('⚠️ Variant image upload failed: $uploadError');
           _setLoading(false);
           return newVariant;
         }
@@ -512,7 +524,7 @@ class ProductProvider extends ChangeNotifier {
           color: 'success',
         );
       } catch (e) {
-        debugPrint('⚠️ Failed to add variant notification: $e');
+        // silent
       }
 
       _setLoading(false);
@@ -537,6 +549,7 @@ class ProductProvider extends ChangeNotifier {
         (v) => v.id == variant.id,
         orElse: () => variant,
       );
+      final oldStock = oldVariant.stock;
 
       String? finalImageUrl = variant.imageUrl;
       if (imageBytes != null && imageName != null) {
@@ -548,7 +561,7 @@ class ProductProvider extends ChangeNotifier {
           );
           finalImageUrl = uploadedUrl;
         } catch (uploadError) {
-          debugPrint('⚠️ Variant image upload failed: $uploadError');
+          // silent
         }
       }
 
@@ -562,16 +575,28 @@ class ProductProvider extends ChangeNotifier {
       final hasUnitChange = oldVariant.unitType != finalVariant.unitType;
       final hasDefaultChange = oldVariant.isDefault != finalVariant.isDefault;
 
+      // ─── Low‑stock notification if stock changed ──────────────
+      if (hasStockChange) {
+        final newStock = finalVariant.stock;
+        await _notifyStockChange(
+          oldStock: oldStock,
+          newStock: newStock,
+          reorderLevel: finalVariant.reorderLevel,
+          productName: product.name,
+          variantName: finalVariant.variantName,
+          productId: product.id,
+          variantId: finalVariant.id,
+        );
+      }
+
       if (hasStockChange || hasPriceChange || hasNameChange || hasUnitChange || hasDefaultChange) {
         final diff = finalVariant.stock - oldVariant.stock;
         final note = _buildVariantChangeNote(oldVariant, finalVariant);
-        debugPrint('📦 Recording variant change: diff=$diff, note=$note');
         await _safeRecord(() => _movementService.recordAdjustment(
               variant.productId,
               diff,
               notes: 'Variant "${finalVariant.variantName}" changed: $note',
             ));
-        debugPrint('✅ Variant change recorded');
       }
 
       if (hasStockChange || hasPriceChange || hasNameChange || hasUnitChange || hasDefaultChange) {
@@ -593,13 +618,13 @@ class ProductProvider extends ChangeNotifier {
             color: 'info',
           );
         } catch (e) {
-          debugPrint('⚠️ Failed to add variant update notification: $e');
+          // silent
         }
       }
 
       _setLoading(false);
       return finalVariant;
-    } catch (e) {
+    } on Exception catch (e) {
       _error = e.toString();
       _setLoading(false);
       rethrow;
@@ -676,9 +701,9 @@ class ProductProvider extends ChangeNotifier {
           color: 'warning',
         );
       } catch (e) {
-        debugPrint('⚠️ Failed to add variant archive notification: $e');
+        // silent
       }
-    } catch (e) {
+    } on Exception catch (e) {
       _error = e.toString();
       rethrow;
     } finally {
@@ -716,9 +741,9 @@ class ProductProvider extends ChangeNotifier {
           color: 'info',
         );
       } catch (e) {
-        debugPrint('⚠️ Failed to add variant unarchive notification: $e');
+        // silent
       }
-    } catch (e) {
+    } on Exception catch (e) {
       _error = e.toString();
       rethrow;
     } finally {
@@ -735,9 +760,11 @@ class ProductProvider extends ChangeNotifier {
     final variant = found.$2;
     if (variant.isArchived) throw Exception('Cannot modify stock of an archived variant');
     if (variant.stock < quantity) throw Exception('Insufficient stock for variant');
+    final oldStock = variant.stock;
+    final newStock = oldStock - quantity;
 
     final updatedVariant = variant.copyWith(
-      stock: variant.stock - quantity,
+      stock: newStock,
       updatedAt: DateTime.now(),
     );
     _updateLocalProductWithVariant(product.id, updatedVariant);
@@ -745,11 +772,21 @@ class ProductProvider extends ChangeNotifier {
     await _safeRecord(() => _movementService.recordSale(
           product.id,
           quantity,
-          notes: notes ?? 'Sale: ${updatedVariant.variantName} (${variant.stock - quantity} left)',
+          notes: notes ?? 'Sale: ${updatedVariant.variantName} ($newStock left)',
         ));
 
     _currentHash = _computeHash(_products);
     notifyListeners();
+
+    await _notifyStockChange(
+      oldStock: oldStock,
+      newStock: newStock,
+      reorderLevel: updatedVariant.reorderLevel,
+      productName: product.name,
+      variantName: updatedVariant.variantName,
+      productId: product.id,
+      variantId: updatedVariant.id,
+    );
   }
 
   Future<void> restockVariant(String variantId, int quantity, {String? notes}) async {
@@ -758,9 +795,11 @@ class ProductProvider extends ChangeNotifier {
     final product = found.$1;
     final variant = found.$2;
     if (variant.isArchived) throw Exception('Cannot modify stock of an archived variant');
+    final oldStock = variant.stock;
+    final newStock = oldStock + quantity;
 
     final updatedVariant = variant.copyWith(
-      stock: variant.stock + quantity,
+      stock: newStock,
       updatedAt: DateTime.now(),
     );
     _updateLocalProductWithVariant(product.id, updatedVariant);
@@ -773,6 +812,16 @@ class ProductProvider extends ChangeNotifier {
 
     _currentHash = _computeHash(_products);
     notifyListeners();
+
+    await _notifyStockChange(
+      oldStock: oldStock,
+      newStock: newStock,
+      reorderLevel: updatedVariant.reorderLevel,
+      productName: product.name,
+      variantName: updatedVariant.variantName,
+      productId: product.id,
+      variantId: updatedVariant.id,
+    );
   }
 
   Future<void> adjustVariantStock(String variantId, int delta, {String? notes}) async {
@@ -782,9 +831,11 @@ class ProductProvider extends ChangeNotifier {
     final variant = found.$2;
     if (variant.isArchived) throw Exception('Cannot modify stock of an archived variant');
     if (variant.stock + delta < 0) throw Exception('Resulting stock cannot be negative');
+    final oldStock = variant.stock;
+    final newStock = oldStock + delta;
 
     final updatedVariant = variant.copyWith(
-      stock: variant.stock + delta,
+      stock: newStock,
       updatedAt: DateTime.now(),
     );
     _updateLocalProductWithVariant(product.id, updatedVariant);
@@ -798,6 +849,16 @@ class ProductProvider extends ChangeNotifier {
 
     _currentHash = _computeHash(_products);
     notifyListeners();
+
+    await _notifyStockChange(
+      oldStock: oldStock,
+      newStock: newStock,
+      reorderLevel: updatedVariant.reorderLevel,
+      productName: product.name,
+      variantName: updatedVariant.variantName,
+      productId: product.id,
+      variantId: updatedVariant.id,
+    );
   }
 
   // ─── Stock operations (for product) ─────────────────────────────
@@ -806,9 +867,10 @@ class ProductProvider extends ChangeNotifier {
     final product = _findProduct(productId);
     if (product == null) throw Exception('Product not found');
     if (product.stock < quantity) throw Exception('Insufficient stock');
-
+    final oldStock = product.stock;
+    final newStock = oldStock - quantity;
     final updatedProduct = product.copyWith(
-      stock: product.stock - quantity,
+      stock: newStock,
       updatedAt: DateTime.now(),
     );
     await updateProduct(
@@ -822,9 +884,10 @@ class ProductProvider extends ChangeNotifier {
   Future<void> restock(String productId, int quantity, {String? notes}) async {
     final product = _findProduct(productId);
     if (product == null) throw Exception('Product not found');
-
+    final oldStock = product.stock;
+    final newStock = oldStock + quantity;
     final updatedProduct = product.copyWith(
-      stock: product.stock + quantity,
+      stock: newStock,
       updatedAt: DateTime.now(),
     );
     await updateProduct(
@@ -839,9 +902,10 @@ class ProductProvider extends ChangeNotifier {
     final product = _findProduct(productId);
     if (product == null) throw Exception('Product not found');
     if (product.stock + delta < 0) throw Exception('Resulting stock cannot be negative');
-
+    final oldStock = product.stock;
+    final newStock = oldStock + delta;
     final updatedProduct = product.copyWith(
-      stock: product.stock + delta,
+      stock: newStock,
       updatedAt: DateTime.now(),
     );
     await updateProduct(
@@ -859,7 +923,6 @@ class ProductProvider extends ChangeNotifier {
     try {
       final product = _findProduct(id);
       if (product == null) throw Exception('Product not found');
-      debugPrint('📦 Archiving product: ${product.name} (ID: $id)');
 
       final archived = await _service.archiveProduct(id);
       final deduped = _deduplicateProductVariants(archived);
@@ -870,12 +933,10 @@ class ProductProvider extends ChangeNotifier {
       _currentHash = _computeHash(_products);
       _error = null;
 
-      debugPrint('📝 Recording archive movement...');
       await _movementService.recordArchive(
         id,
         notes: 'Product archived: ${product.name}',
       );
-      debugPrint('✅ Archive movement recorded');
 
       notifyListeners();
 
@@ -887,12 +948,11 @@ class ProductProvider extends ChangeNotifier {
           color: 'warning',
         );
       } catch (e) {
-        debugPrint('⚠️ Failed to add archive notification: $e');
+        // silent
       }
 
       return deduped;
-    } catch (e) {
-      debugPrint('❌ Archive failed: $e');
+    } on Exception catch (e) {
       _error = e.toString();
       rethrow;
     } finally {
@@ -905,7 +965,6 @@ class ProductProvider extends ChangeNotifier {
     try {
       final product = _findProduct(id);
       if (product == null) throw Exception('Product not found');
-      debugPrint('📦 Unarchiving product: ${product.name} (ID: $id)');
 
       final unarchived = await _service.unarchiveProduct(id);
       final deduped = _deduplicateProductVariants(unarchived);
@@ -918,12 +977,10 @@ class ProductProvider extends ChangeNotifier {
       _currentHash = _computeHash(_products);
       _error = null;
 
-      debugPrint('📝 Recording unarchive movement...');
       await _movementService.recordUnarchive(
         id,
         notes: 'Product unarchived: ${product.name}',
       );
-      debugPrint('✅ Unarchive movement recorded');
 
       notifyListeners();
 
@@ -935,12 +992,11 @@ class ProductProvider extends ChangeNotifier {
           color: 'info',
         );
       } catch (e) {
-        debugPrint('⚠️ Failed to add unarchive notification: $e');
+        // silent
       }
 
       return deduped;
-    } catch (e) {
-      debugPrint('❌ Unarchive failed: $e');
+    } on Exception catch (e) {
       _error = e.toString();
       rethrow;
     } finally {

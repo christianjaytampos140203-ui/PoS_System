@@ -3,13 +3,14 @@ import 'package:flutter/material.dart';
 
 class AppColors {
   // ─── Brand (New Green Theme) ───────────────────────────────────────
-  static const Color brandGreenDark = Color(0xFF004D40);      // dark teal
-  static const Color brandGreenMedium = Color(0xFF00897B);    // teal
-  static const Color brandGreenLight = Color(0xFF26A69A);     // light teal
-  static const Color brandGreenAccent = Color(0xFF4DB6AC);    // accent
+  static const Color brandGreenDark = Color(0xFF004D40);
+  static const Color brandGreenMedium = Color(0xFF00897B);
+  static const Color brandGreenLight = Color(0xFF26A69A);
+  static const Color brandGreenAccent = Color(0xFF4DB6AC);
 
   // ─── Old Brand (kept for backward compatibility) ──────────────────
   static const Color primary = Color(0xFF0A1628);
+  static const Color highlightDark = Color(0xFF1E293B);
   static const Color primaryLight = Color(0xFF1E3A5F);
   static const Color primaryDark = Color(0xFF06101E);
   static const Color secondary = Color(0xFF475569);
@@ -28,6 +29,10 @@ class AppColors {
   static const Color surfaceVariant = Color(0xFFF8FAFC);
   static const Color surfaceTint = Color(0xFFE2E8F0);
 
+  // ─── NEW: Additional surface colors ────────────────────────────────
+  static const Color surfaceAlt = Color(0xFFF5F7FA);
+  static const Color surfaceRaised = Color(0xFFFAFBFC);
+
   // ─── Text ──────────────────────────────────────────────────────────
   static const Color textPrimary = Color(0xFF0A1628);
   static const Color textSecondary = Color(0xFF475569);
@@ -39,6 +44,9 @@ class AppColors {
   static const Color border = Color(0xFFE2E8F0);
   static const Color borderLight = Color(0xFFF1F5F9);
   static const Color borderDark = Color(0xFFCBD5E1);
+
+  // ─── NEW: Subtle border ────────────────────────────────────────────
+  static const Color borderSubtle = Color(0xFFE8ECF0);
 
   // ─── Status ──────────────────────────────────────────────────────
   static const Color success = Color(0xFF22C55E);
@@ -159,7 +167,6 @@ class AppColors {
     end: Alignment.bottomRight,
   );
 
-  // ─── NEW: Green Dashboard Gradient ──────────────────────────────────
   static const LinearGradient dashboardGradient = LinearGradient(
     colors: [brandGreenDark, brandGreenLight],
     begin: Alignment.topLeft,

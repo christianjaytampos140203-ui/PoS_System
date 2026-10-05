@@ -1,8 +1,10 @@
+// lib/services/product_service.dart
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/product.dart';
 import '../models/product_variant.dart';
+import '../utils/logger.dart';
 
 class ProductService {
   final SupabaseClient _supabase = Supabase.instance.client;
@@ -19,7 +21,7 @@ class ProductService {
       final response = await query.order('name');
       return (response as List).map((json) => Product.fromJson(json)).toList();
     } catch (e) {
-      debugPrint('❌ fetchProducts error: $e');
+      AppLogger.error('fetchProducts error', error: e);
       rethrow;
     }
   }
@@ -31,10 +33,11 @@ class ProductService {
           .from('products')
           .select('*, suppliers(name), product_variants(*)')
           .eq('id', productId)
-          .single();
+          .maybeSingle();
+      if (response == null) return null;
       return Product.fromJson(response);
     } catch (e) {
-      debugPrint('❌ fetchProduct error: $e');
+      AppLogger.error('fetchProduct error for $productId', error: e);
       return null;
     }
   }
@@ -68,35 +71,90 @@ class ProductService {
           .single();
       return Product.fromJson(fullProduct);
     } catch (e) {
-      debugPrint('❌ createProduct error: $e');
+      AppLogger.error('createProduct error', error: e);
       rethrow;
     }
   }
 
-  // ─── Update Product ──────────────────────────────────────────────
-  /// Updates ONLY the product fields. Variants are managed separately
-  /// via dedicated endpoints (create/update/archive).
-  Future<Product> updateProduct(Product product) async {
+  // ─── Update Product (with auto‑retry on version conflict) ──────
+  Future<Product> updateProduct(Product product, {int retryCount = 0}) async {
     try {
+      // Log the current version being sent
+      debugPrint('🔄 updateProduct: id=${product.id}, version=${product.version} (retry $retryCount)');
+
       final data = product.toJson();
-      // Remove fields that are not part of the products table
       data.remove('supplierName');
-      data.remove('variants'); // variants are handled separately
+      data.remove('variants');
+      
+      final newVersion = product.version + 1;
+      data['version'] = newVersion;
 
-      // Do NOT delete variants here – they would break foreign keys.
-
-      await _supabase
+      final response = await _supabase
           .from('products')
           .update(data)
-          .eq('id', product.id);
-
-      // Fetch the updated product with its variants (unchanged)
-      final updatedProduct = await _supabase
-          .from('products')
-          .select('*, suppliers(name), product_variants(*)')
           .eq('id', product.id)
-          .single();
-      return Product.fromJson(updatedProduct);
+          .eq('version', product.version) // check old version
+          .select('*, suppliers(name), product_variants(*)');
+
+      if (response.isEmpty) {
+        debugPrint('⚠️ Version conflict for product ${product.id}: client version=${product.version}, DB version is different');
+        
+        if (retryCount < 1) {
+          // Fetch latest product from DB
+          final latest = await fetchProduct(product.id);
+          if (latest == null) {
+            throw Exception('Product not found after conflict.');
+          }
+          debugPrint('🔄 Fetched latest product version: ${latest.version}');
+
+          // Merge user's changes onto the latest product
+          final merged = latest.copyWith(
+            name: product.name,
+            barcode: product.barcode,
+            price: product.price,
+            stock: product.stock,
+            unitType: product.unitType,
+            reorderLevel: product.reorderLevel,
+            category: product.category,
+            imageUrl: product.imageUrl,
+            supplierId: product.supplierId,
+            isArchived: product.isArchived,
+            hasVariants: product.hasVariants,
+            // Keep variants from latest (they may have changed), but if user updated variants, we should merge too.
+            // For now, we keep latest variants; variant updates are handled separately.
+            variants: latest.variants,
+          );
+          // Retry with merged product (increments retryCount)
+          return await updateProduct(merged, retryCount: retryCount + 1);
+        } else {
+          throw Exception('Product was modified by another user. Please refresh and try again.');
+        }
+      }
+
+      debugPrint('✅ Product updated successfully: id=${product.id}, new version=${newVersion}');
+      return Product.fromJson(response.first);
+    } on PostgrestException catch (e) {
+      debugPrint('❌ PostgrestException: ${e.message}');
+      if (e.code == 'PGRST204' && retryCount < 1) {
+        final latest = await fetchProduct(product.id);
+        if (latest == null) throw Exception('Product not found after conflict.');
+        final merged = latest.copyWith(
+          name: product.name,
+          barcode: product.barcode,
+          price: product.price,
+          stock: product.stock,
+          unitType: product.unitType,
+          reorderLevel: product.reorderLevel,
+          category: product.category,
+          imageUrl: product.imageUrl,
+          supplierId: product.supplierId,
+          isArchived: product.isArchived,
+          hasVariants: product.hasVariants,
+          variants: latest.variants,
+        );
+        return await updateProduct(merged, retryCount: retryCount + 1);
+      }
+      rethrow;
     } catch (e) {
       debugPrint('❌ updateProduct error: $e');
       rethrow;
@@ -114,34 +172,72 @@ class ProductService {
     }
   }
 
-  // ─── Archive Product ─────────────────────────────────────────────
-  Future<Product> archiveProduct(String id) async {
+  // ─── Archive Product (with auto‑retry) ──────────────────────────
+  Future<Product> archiveProduct(String id, {int retryCount = 0}) async {
     try {
+      final current = await _supabase
+          .from('products')
+          .select('version')
+          .eq('id', id)
+          .maybeSingle();
+      if (current == null) throw Exception('Product not found');
+      final currentVersion = current['version'] as int? ?? 1;
+
       final response = await _supabase
           .from('products')
-          .update({'is_archived': true})
+          .update({
+            'is_archived': true,
+            'version': currentVersion + 1,
+          })
           .eq('id', id)
-          .select('*, suppliers(name), product_variants(*)')
-          .single();
+          .eq('version', currentVersion)
+          .select('*, suppliers(name), product_variants(*)');
+
+      if (response.isEmpty) {
+        if (retryCount < 1) {
+          debugPrint('🔄 Retry archive for $id');
+          return await archiveProduct(id, retryCount: retryCount + 1);
+        }
+        throw Exception('Product was modified by another user. Please refresh and try again.');
+      }
       debugPrint('✅ Product archived: $id');
-      return Product.fromJson(response);
+      return Product.fromJson(response.first);
     } catch (e) {
       debugPrint('❌ archiveProduct error: $e');
       rethrow;
     }
   }
 
-  // ─── Unarchive Product ───────────────────────────────────────────
-  Future<Product> unarchiveProduct(String id) async {
+  // ─── Unarchive Product (with auto‑retry) ────────────────────────
+  Future<Product> unarchiveProduct(String id, {int retryCount = 0}) async {
     try {
+      final current = await _supabase
+          .from('products')
+          .select('version')
+          .eq('id', id)
+          .maybeSingle();
+      if (current == null) throw Exception('Product not found');
+      final currentVersion = current['version'] as int? ?? 1;
+
       final response = await _supabase
           .from('products')
-          .update({'is_archived': false})
+          .update({
+            'is_archived': false,
+            'version': currentVersion + 1,
+          })
           .eq('id', id)
-          .select('*, suppliers(name), product_variants(*)')
-          .single();
+          .eq('version', currentVersion)
+          .select('*, suppliers(name), product_variants(*)');
+
+      if (response.isEmpty) {
+        if (retryCount < 1) {
+          debugPrint('🔄 Retry unarchive for $id');
+          return await unarchiveProduct(id, retryCount: retryCount + 1);
+        }
+        throw Exception('Product was modified by another user. Please refresh and try again.');
+      }
       debugPrint('✅ Product unarchived: $id');
-      return Product.fromJson(response);
+      return Product.fromJson(response.first);
     } catch (e) {
       debugPrint('❌ unarchiveProduct error: $e');
       rethrow;
@@ -166,7 +262,7 @@ class ProductService {
     }
   }
 
-  // ─── Variant CRUD ──────────────────────────────────────────────
+  // ─── Variant CRUD (with auto‑retry) ─────────────────────────────
   Future<ProductVariant> createVariant(ProductVariant variant) async {
     try {
       final response = await _supabase
@@ -177,22 +273,49 @@ class ProductService {
       debugPrint('✅ Variant created: ${variant.variantName}');
       return ProductVariant.fromJson(response);
     } catch (e) {
-      debugPrint('❌ createVariant failed: $e');
-      debugPrint('Variant data: ${variant.toJson()}');
+      debugPrint('❌ createVariant error: $e');
       rethrow;
     }
   }
 
-  Future<ProductVariant> updateVariant(ProductVariant variant) async {
+  Future<ProductVariant> updateVariant(ProductVariant variant, {int retryCount = 0}) async {
     try {
+      debugPrint('🔄 updateVariant: id=${variant.id}, version=${variant.version} (retry $retryCount)');
+
+      final data = variant.toJson();
+      final newVersion = variant.version + 1;
+      data['version'] = newVersion;
+
       final response = await _supabase
           .from('product_variants')
-          .update(variant.toJson())
+          .update(data)
           .eq('id', variant.id)
-          .select()
-          .single();
+          .eq('version', variant.version)
+          .select();
+
+      if (response.isEmpty) {
+        if (retryCount < 1) {
+          final latest = await fetchVariant(variant.id);
+          if (latest == null) throw Exception('Variant not found after conflict.');
+          final merged = latest.copyWith(
+            variantName: variant.variantName,
+            price: variant.price,
+            stock: variant.stock,
+            unitType: variant.unitType,
+            barcode: variant.barcode,
+            sku: variant.sku,
+            reorderLevel: variant.reorderLevel,
+            isDefault: variant.isDefault,
+            isArchived: variant.isArchived,
+            imageUrl: variant.imageUrl,
+          );
+          return await updateVariant(merged, retryCount: retryCount + 1);
+        }
+        throw Exception('Variant was modified by another user. Please refresh and try again.');
+      }
+
       debugPrint('✅ Variant updated: ${variant.variantName}');
-      return ProductVariant.fromJson(response);
+      return ProductVariant.fromJson(response.first);
     } catch (e) {
       debugPrint('❌ updateVariant error: $e');
       rethrow;
@@ -205,7 +328,8 @@ class ProductService {
           .from('product_variants')
           .select()
           .eq('id', variantId)
-          .single();
+          .maybeSingle();
+      if (response == null) throw Exception('Variant not found');
       return ProductVariant.fromJson(response);
     } catch (e) {
       debugPrint('❌ fetchVariant error: $e');
@@ -223,32 +347,70 @@ class ProductService {
     }
   }
 
-  Future<ProductVariant> archiveVariant(String variantId) async {
+  Future<ProductVariant> archiveVariant(String variantId, {int retryCount = 0}) async {
     try {
+      final current = await _supabase
+          .from('product_variants')
+          .select('version')
+          .eq('id', variantId)
+          .maybeSingle();
+      if (current == null) throw Exception('Variant not found');
+      final currentVersion = current['version'] as int? ?? 1;
+
       final response = await _supabase
           .from('product_variants')
-          .update({'is_archived': true})
+          .update({
+            'is_archived': true,
+            'version': currentVersion + 1,
+          })
           .eq('id', variantId)
-          .select()
-          .single();
+          .eq('version', currentVersion)
+          .select();
+
+      if (response.isEmpty) {
+        if (retryCount < 1) {
+          debugPrint('🔄 Retry archive variant $variantId');
+          return await archiveVariant(variantId, retryCount: retryCount + 1);
+        }
+        throw Exception('Variant was modified by another user. Please refresh and try again.');
+      }
       debugPrint('✅ Variant archived: $variantId');
-      return ProductVariant.fromJson(response);
+      return ProductVariant.fromJson(response.first);
     } catch (e) {
       debugPrint('❌ archiveVariant error: $e');
       rethrow;
     }
   }
 
-  Future<ProductVariant> unarchiveVariant(String variantId) async {
+  Future<ProductVariant> unarchiveVariant(String variantId, {int retryCount = 0}) async {
     try {
+      final current = await _supabase
+          .from('product_variants')
+          .select('version')
+          .eq('id', variantId)
+          .maybeSingle();
+      if (current == null) throw Exception('Variant not found');
+      final currentVersion = current['version'] as int? ?? 1;
+
       final response = await _supabase
           .from('product_variants')
-          .update({'is_archived': false})
+          .update({
+            'is_archived': false,
+            'version': currentVersion + 1,
+          })
           .eq('id', variantId)
-          .select()
-          .single();
+          .eq('version', currentVersion)
+          .select();
+
+      if (response.isEmpty) {
+        if (retryCount < 1) {
+          debugPrint('🔄 Retry unarchive variant $variantId');
+          return await unarchiveVariant(variantId, retryCount: retryCount + 1);
+        }
+        throw Exception('Variant was modified by another user. Please refresh and try again.');
+      }
       debugPrint('✅ Variant unarchived: $variantId');
-      return ProductVariant.fromJson(response);
+      return ProductVariant.fromJson(response.first);
     } catch (e) {
       debugPrint('❌ unarchiveVariant error: $e');
       rethrow;

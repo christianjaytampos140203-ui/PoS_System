@@ -12,7 +12,7 @@ class SupplierProvider extends ChangeNotifier {
   String? _error;
   RealtimeChannel? _channel;
   Timer? _debounceTimer;
-  bool _includeArchived = false; // track the current filter state
+  bool _includeArchived = false;
   static const _debounceDuration = Duration(milliseconds: 500);
 
   List<Supplier> get suppliers => _suppliers;
@@ -20,8 +20,8 @@ class SupplierProvider extends ChangeNotifier {
   String? get error => _error;
 
   SupplierProvider() {
-    loadSuppliers(); // initial load
-    _subscribeToRealtime(); // start listening for changes
+    loadSuppliers();
+    _subscribeToRealtime();
   }
 
   @override
@@ -41,21 +41,16 @@ class SupplierProvider extends ChangeNotifier {
           schema: 'public',
           table: 'suppliers',
           callback: (payload) {
-            debugPrint('🔄 Supplier real‑time event: ${payload.eventType}');
             _scheduleRefresh();
           },
         )
         .subscribe((status, [error]) {
           if (error != null) {
-            debugPrint('❌ Supplier real‑time subscription error: $error');
-            // Retry after a delay
             Future.delayed(const Duration(seconds: 5), () {
               if (_channel != null) {
                 _channel?.subscribe();
               }
             });
-          } else {
-            debugPrint('✅ Subscribed to suppliers real‑time');
           }
         });
   }
@@ -69,18 +64,14 @@ class SupplierProvider extends ChangeNotifier {
   Future<void> _refreshSuppliers() async {
     try {
       final fresh = await _service.fetchSuppliers(includeArchived: _includeArchived);
-      // Compare IDs to detect actual changes
       final oldIds = _suppliers.map((s) => s.id).toSet();
       final newIds = fresh.map((s) => s.id).toSet();
       if (oldIds.length != newIds.length || !oldIds.containsAll(newIds)) {
         _suppliers = fresh;
         notifyListeners();
-        debugPrint('📬 Suppliers updated: ${_suppliers.length} total');
-      } else {
-        debugPrint('⏭️ No supplier changes – skipping rebuild');
       }
     } catch (e) {
-      debugPrint('Supplier real‑time refresh error: $e');
+      // silent
     }
   }
 
@@ -90,7 +81,6 @@ class SupplierProvider extends ChangeNotifier {
     bool includeArchived = false,
     bool forceRefresh = false,
   }) async {
-    // Skip if we already have data and not forcing refresh
     if (!forceRefresh && _suppliers.isNotEmpty) {
       return;
     }

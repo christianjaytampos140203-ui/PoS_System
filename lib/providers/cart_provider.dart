@@ -1,3 +1,5 @@
+// lib/providers/cart_provider.dart
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/product.dart';
@@ -7,9 +9,10 @@ import '../services/sale_service.dart';
 import '../services/stock_movement_service.dart';
 import '../providers/notification_provider.dart';
 import '../services/notification_service_locator.dart';
+import '../services/low_stock_notifier.dart';
 import 'auth_provider.dart';
 import 'product_provider.dart';
-import 'sales_provider.dart'; // ✅ added for auto‑refresh
+import 'sales_provider.dart';
 
 class CartItem {
   final Product product;
@@ -22,19 +25,10 @@ class CartItem {
     this.quantity = 1,
   });
 
-  /// Unique composite key: productId + optional variantId
   String get key => variant != null ? '${product.id}_${variant!.id}' : product.id;
-
-  /// Effective price (variant price overrides product price)
   double get effectivePrice => variant?.price ?? product.price;
-
-  /// Effective stock (variant stock or product stock)
   int get effectiveStock => variant?.stock ?? product.stock;
-
-  /// Total for this line item
   double get total => effectivePrice * quantity;
-
-  /// Check if the item is effectively out of stock or archived
   bool get isAvailable {
     if (product.isArchived) return false;
     if (variant != null && variant!.isArchived) return false;
@@ -46,10 +40,9 @@ class CartProvider extends ChangeNotifier {
   final List<CartItem> _items = [];
   double _discount = 0.0;
   bool _isDiscountPercentage = true;
-  double _taxRate = 0.12; // 12% VAT
+  double _taxRate = 0.12;
   bool _applyTax = false;
 
-  // ─── Getters ──────────────────────────────────────────────────────
   Map<String, int> get reservedQuantities {
     final map = <String, int>{};
     for (final item in _items) {
@@ -60,53 +53,43 @@ class CartProvider extends ChangeNotifier {
   }
 
   List<CartItem> get items => _items;
-
   double get subtotal => _items.fold(0, (sum, item) => sum + item.total);
-
   double get discountAmount {
     if (_discount == 0) return 0;
     return _isDiscountPercentage
         ? subtotal * (_discount / 100)
         : _discount.clamp(0, subtotal);
   }
-
   double get taxableAmount => subtotal - discountAmount;
   double get taxAmount => _applyTax ? taxableAmount * _taxRate : 0;
   double get total => taxableAmount + taxAmount;
   int get itemCount => _items.fold(0, (sum, item) => sum + item.quantity);
 
-  // UI controls
   double get discount => _discount;
   bool get isDiscountPercentage => _isDiscountPercentage;
   double get taxRate => _taxRate;
   bool get applyTax => _applyTax;
 
-  // ─── Stock Management ─────────────────────────────────────────────
-  /// Returns available stock for a given product/variant combination.
   int getAvailableStock(Product product, {ProductVariant? variant}) {
     if (product.isArchived) return 0;
     if (variant != null && variant.isArchived) return 0;
-
     final key = variant != null ? '${product.id}_${variant.id}' : product.id;
     final reserved = reservedQuantities[key] ?? 0;
     final totalStock = variant?.stock ?? product.stock;
     return totalStock - reserved;
   }
 
-  /// Checks if an item can be added (stock > 0 and not archived).
   bool canAddItem(Product product, {ProductVariant? variant}) {
     if (product.isArchived) return false;
     if (variant != null && variant.isArchived) return false;
     return getAvailableStock(product, variant: variant) > 0;
   }
 
-  // ─── Cart Operations ─────────────────────────────────────────────
   void addItem(Product product, {ProductVariant? variant}) {
     if (!canAddItem(product, variant: variant)) {
       debugPrint('⚠️ Cannot add item: product or variant is archived or out of stock');
       return;
     }
-
     final key = variant != null ? '${product.id}_${variant.id}' : product.id;
     final existingIndex = _items.indexWhere((item) => item.key == key);
     if (existingIndex != -1) {
@@ -127,7 +110,6 @@ class CartProvider extends ChangeNotifier {
     final key = variant != null ? '${product.id}_${variant.id}' : product.id;
     final index = _items.indexWhere((item) => item.key == key);
     if (index == -1) return;
-
     final item = _items[index];
     final available = getAvailableStock(product, variant: variant);
     if (available <= 0) {
@@ -147,7 +129,6 @@ class CartProvider extends ChangeNotifier {
     final key = variant != null ? '${product.id}_${variant.id}' : product.id;
     final index = _items.indexWhere((item) => item.key == key);
     if (index == -1) return;
-
     final item = _items[index];
     if (item.quantity > 1) {
       item.quantity--;
@@ -168,7 +149,72 @@ class CartProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ─── Discount & Tax ──────────────────────────────────────────────
+  void setItemQuantity(Product product, ProductVariant? variant, int newQuantity) {
+    if (newQuantity < 0) {
+      throw Exception('Quantity cannot be negative');
+    }
+    if (product.isArchived || (variant != null && variant.isArchived)) {
+      throw Exception('Cannot modify an archived product or variant');
+    }
+    final key = variant != null ? '${product.id}_${variant.id}' : product.id;
+    final existingIndex = _items.indexWhere((item) => item.key == key);
+    if (newQuantity == 0) {
+      if (existingIndex != -1) {
+        _items.removeAt(existingIndex);
+        notifyListeners();
+      }
+      return;
+    }
+    final totalStock = variant?.stock ?? product.stock;
+    int currentReserved = 0;
+    if (existingIndex != -1) {
+      currentReserved = _items[existingIndex].quantity;
+    }
+    final totalReserved = reservedQuantities[key] ?? 0;
+    final reservedExcludingCurrent = totalReserved - currentReserved;
+    final availableForNew = totalStock - reservedExcludingCurrent;
+    if (newQuantity > availableForNew) {
+      throw Exception('Not enough stock. Available: $availableForNew, requested: $newQuantity');
+    }
+    if (existingIndex != -1) {
+      _items[existingIndex].quantity = newQuantity;
+    } else {
+      _items.add(CartItem(product: product, variant: variant, quantity: newQuantity));
+    }
+    notifyListeners();
+  }
+
+  // ─── NEW: Add a held item with snapshot price ──────────────────
+  void addHeldItem({
+    required Product product,
+    ProductVariant? variant,
+    required int quantity,
+    required double unitPrice,
+  }) {
+    // Clone product with snapshot price
+    Product clonedProduct = product.copyWith(price: unitPrice);
+    ProductVariant? clonedVariant;
+    if (variant != null) {
+      clonedVariant = variant.copyWith(price: unitPrice);
+    }
+    final key = clonedVariant != null ? '${clonedProduct.id}_${clonedVariant.id}' : clonedProduct.id;
+    final existingIndex = _items.indexWhere((item) => item.key == key);
+    if (existingIndex != -1) {
+      _items[existingIndex] = CartItem(
+        product: clonedProduct,
+        variant: clonedVariant,
+        quantity: quantity,
+      );
+    } else {
+      _items.add(CartItem(
+        product: clonedProduct,
+        variant: clonedVariant,
+        quantity: quantity,
+      ));
+    }
+    notifyListeners();
+  }
+
   void setDiscount(double value, {bool isPercentage = true}) {
     _discount = value.clamp(0, isPercentage ? 100 : subtotal);
     _isDiscountPercentage = isPercentage;
@@ -185,7 +231,7 @@ class CartProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ─── Checkout ─────────────────────────────────────────────────────
+  // ─── UPDATED CHECKOUT ──────────────────────────────────────────────────
   Future<Sale> checkout({
     required BuildContext context,
     required String paymentMethod,
@@ -194,30 +240,42 @@ class CartProvider extends ChangeNotifier {
   }) async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final cashierId = authProvider.user!.id;
-
     final notificationProvider = Provider.of<NotificationProvider>(context, listen: false);
     final movementService = StockMovementService(notificationProvider);
     final saleService = SaleService(notificationProvider, movementService);
-
     final itemsSnapshot = List<CartItem>.from(_items);
 
-    // ─── Validate items ──────────────────────────────────────────────
+    // Validate items
     for (final item in itemsSnapshot) {
       if (!item.isAvailable) {
         throw Exception('Item "${item.product.name}" is not available for checkout.');
       }
-      // FIX: Compare against total stock (without reservation)
       if (item.quantity > item.effectiveStock) {
         throw Exception('Insufficient stock for "${item.product.name}". Available: ${item.effectiveStock}, Requested: ${item.quantity}');
       }
     }
 
-    final subtotal = this.subtotal;
-    final discount = discountAmount;
-    final tax = taxAmount;
-    final totalAmount = total;
+    // Generate idempotency key
+    final idempotencyKey = _generateIdempotencyKey();
 
-    debugPrint('🛒 Checkout: items=${itemsSnapshot.length}, subtotal=$subtotal, discount=$discount, tax=$tax, total=$totalAmount, paid=$paidAmount, change=$changeAmount');
+    // We pass discount as percentage (if percentage) or flat? For simplicity, we send percentage.
+    // In current UI, discount can be either percentage or fixed. We'll send as percentage if isPercentage, else compute percentage based on subtotal.
+    double discountPercentage = 0;
+    if (_discount > 0) {
+      if (_isDiscountPercentage) {
+        discountPercentage = _discount; // already percentage
+      } else {
+        // Fixed amount: convert to percentage of subtotal
+        discountPercentage = (_discount / subtotal) * 100;
+      }
+    }
+
+    final subtotalBefore = subtotal;
+    final discountBefore = discountAmount;
+    final taxBefore = taxAmount;
+    final totalBefore = total;
+
+    debugPrint('🛒 Checkout: items=${itemsSnapshot.length}, subtotal=$subtotalBefore, discount=$discountBefore, tax=$taxBefore, total=$totalBefore, paid=$paidAmount, change=$changeAmount');
 
     try {
       final sale = await saleService.checkout(
@@ -226,14 +284,15 @@ class CartProvider extends ChangeNotifier {
         paymentMethod: paymentMethod,
         paidAmount: paidAmount,
         changeAmount: changeAmount,
-        totalAmount: totalAmount,
-        discountAmount: discount,
-        taxAmount: tax,
+        idempotencyKey: idempotencyKey,
+        discountPercentage: discountPercentage,
+        taxRate: _taxRate,
+        applyTax: _applyTax,
       );
 
       debugPrint('✅ Sale completed: #${sale.id}, total=${sale.total}, paid=${sale.paidAmount}, change=${sale.changeAmount}');
 
-      // ─── System notification for new sale ──────────────────────────
+      // Notification
       try {
         final shortId = sale.id.length >= 8 ? sale.id.substring(0, 8).toUpperCase() : sale.id.toUpperCase();
         await NotificationServiceLocator.I.addNotification(
@@ -246,27 +305,56 @@ class CartProvider extends ChangeNotifier {
         debugPrint('⚠️ Failed to add sale notification: $e');
       }
 
-      // ─── ✨ Auto‑refresh Sales tab ──────────────────────────────────
-      try {
-        final salesProvider = Provider.of<SalesProvider>(context, listen: false);
-        await salesProvider.loadSalesWithDetails(forceRefresh: true);
-        debugPrint('🔄 Sales data refreshed after checkout');
-      } catch (e) {
-        debugPrint('⚠️ Failed to refresh sales: $e');
+      final salesProvider = Provider.of<SalesProvider>(context, listen: false);
+      final productProvider = Provider.of<ProductProvider>(context, listen: false);
+      await Future.wait([
+        salesProvider.loadSalesWithDetails(forceRefresh: true),
+        productProvider.loadProducts(forceRefresh: true),
+      ]);
+
+      debugPrint('🔄 Sales and Products refreshed in parallel after checkout');
+
+      // Low stock notifications
+      final lowStockNotifier = LowStockNotifier();
+      for (final item in itemsSnapshot) {
+        final product = productProvider.products.firstWhere(
+          (p) => p.id == item.product.id,
+          orElse: () => item.product,
+        );
+        if (product.isArchived) continue;
+        if (item.variant != null) {
+          final variant = product.variants.firstWhere(
+            (v) => v.id == item.variant!.id,
+            orElse: () => item.variant!,
+          );
+          if (variant.isArchived) continue;
+          await lowStockNotifier.checkAndNotify(
+            oldStock: item.variant!.stock,
+            newStock: variant.stock,
+            reorderLevel: variant.reorderLevel,
+            productName: product.name,
+            variantName: variant.variantName,
+            productId: product.id,
+            variantId: variant.id,
+          );
+        } else {
+          await lowStockNotifier.checkAndNotify(
+            oldStock: item.product.stock,
+            newStock: product.stock,
+            reorderLevel: product.reorderLevel,
+            productName: product.name,
+            productId: product.id,
+          );
+        }
       }
 
       clearCart();
-
-      final productProvider = Provider.of<ProductProvider>(context, listen: false);
-      await productProvider.loadProducts();
-
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Sale completed! Total: ₱${sale.total.toStringAsFixed(2)}'),
           backgroundColor: Colors.green,
         ),
       );
-
       return sale;
     } catch (e) {
       debugPrint('❌ Checkout failed: $e');
@@ -278,5 +366,15 @@ class CartProvider extends ChangeNotifier {
       );
       rethrow;
     }
+  }
+
+  // ─── Idempotency key generator ──────────────────────────────────────
+  String _generateIdempotencyKey() {
+    // Generate a unique key: timestamp + random + cashier ID (if available, else fallback)
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final random = Random().nextInt(1000000).toString().padLeft(6, '0');
+    // We don't have cashier ID here; it will be added in the service call if needed.
+    // But we can include a prefix to make it unique even across cashiers.
+    return '${now}_$random';
   }
 }

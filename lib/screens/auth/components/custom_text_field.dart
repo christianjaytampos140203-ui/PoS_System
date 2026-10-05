@@ -1,7 +1,6 @@
 // lib/screens/auth/components/custom_text_field.dart
 import 'package:flutter/material.dart';
-import '../../../theme/app_colors.dart';
-import '../../../theme/app_dimensions.dart';
+import 'package:retail_pos/screens/responsive/responsive_widgets.dart';
 import '../../../theme/app_typography.dart';
 
 class CustomTextField extends StatefulWidget {
@@ -61,10 +60,37 @@ class _CustomTextFieldState extends State<CustomTextField> {
 
   @override
   Widget build(BuildContext context) {
-    final bool hasText = widget.controller.text.isNotEmpty;
-    final bool isError = widget.validator != null &&
-        widget.validator!(widget.controller.text) != null;
     final ThemeData theme = Theme.of(context);
+    final Color primaryColor = theme.colorScheme.primary;
+    final Color errorColor = theme.colorScheme.error;
+    final Color onSurfaceColor = theme.colorScheme.onSurface;
+
+    final double borderRadius = ResponsiveValue<double>(
+      smallMobile: 10,
+      largeMobile: 12,
+      tablet: 14,
+      smallDesktop: 14,
+      desktop: 14,
+      ultraWide: 16,
+    ).resolve(context);
+
+    final EdgeInsets contentPadding = ResponsiveValue<EdgeInsets>(
+      smallMobile: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      largeMobile: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      tablet: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+      smallDesktop: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+      desktop: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+      ultraWide: const EdgeInsets.symmetric(horizontal: 22, vertical: 20),
+    ).resolve(context);
+
+    final double iconSize = ResponsiveValue<double>(
+      smallMobile: 18,
+      largeMobile: 20,
+      tablet: 22,
+      smallDesktop: 22,
+      desktop: 22,
+      ultraWide: 24,
+    ).resolve(context);
 
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
@@ -72,13 +98,13 @@ class _CustomTextFieldState extends State<CustomTextField> {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+          borderRadius: BorderRadius.circular(borderRadius),
           boxShadow: _hasFocus
               ? [
                   BoxShadow(
-                    color: theme.colorScheme.primary.withValues(alpha: 0.12),
-                    blurRadius: 8,
-                    offset: const Offset(0, 4),
+                    color: primaryColor.withValues(alpha: 0.15),
+                    blurRadius: 12,
+                    offset: const Offset(0, 6),
                   ),
                 ]
               : null,
@@ -93,71 +119,72 @@ class _CustomTextFieldState extends State<CustomTextField> {
           enabled: widget.enabled,
           onFieldSubmitted: widget.onFieldSubmitted,
           onChanged: widget.onChanged,
-          style: AppTypography.bodyLarge,
+          style: AppTypography.bodyLarge.copyWith(
+            color: onSurfaceColor,
+          ),
           decoration: InputDecoration(
             labelText: widget.labelText,
             labelStyle: AppTypography.labelLarge.copyWith(
               color: _hasFocus
-                  ? theme.colorScheme.primary
-                  : hasText
-                      ? AppColors.textPrimary
-                      : AppColors.textSecondary,
+                  ? primaryColor
+                  : widget.controller.text.isNotEmpty
+                      ? onSurfaceColor
+                      : onSurfaceColor.withValues(alpha: 0.6),
             ),
             floatingLabelBehavior: FloatingLabelBehavior.auto,
             hintText: widget.hintText,
-            hintStyle: AppTypography.bodyMedium,
+            hintStyle: AppTypography.bodyMedium.copyWith(
+              color: onSurfaceColor.withValues(alpha: 0.4),
+            ),
             prefixIcon: widget.prefixIcon != null
                 ? Icon(
                     widget.prefixIcon,
                     color: _hasFocus
-                        ? theme.colorScheme.primary
-                        : hasText
-                            ? AppColors.textPrimary
-                            : AppColors.textMuted,
-                    size: AppDimensions.iconMedium,
+                        ? primaryColor
+                        : widget.controller.text.isNotEmpty
+                            ? onSurfaceColor
+                            : onSurfaceColor.withValues(alpha: 0.4),
+                    size: iconSize,
                   )
                 : null,
             suffixIcon: widget.suffixIcon,
             filled: true,
             fillColor: widget.enabled
-                ? theme.colorScheme.surface
-                : AppColors.borderLight.withValues(alpha: 0.5),
+                ? onSurfaceColor.withValues(alpha: 0.05)
+                : onSurfaceColor.withValues(alpha: 0.02),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+              borderRadius: BorderRadius.circular(borderRadius),
               borderSide: BorderSide(
                 color: _isHovered && !_hasFocus
-                    ? theme.colorScheme.primary.withValues(alpha: 0.3)
-                    : AppColors.border,
-                width: _isHovered && !_hasFocus ? 1.5 : 1.2,
+                    ? primaryColor.withValues(alpha: 0.3)
+                    : onSurfaceColor.withValues(alpha: 0.15),
+                width: _isHovered && !_hasFocus ? 1.5 : 1.0,
               ),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+              borderRadius: BorderRadius.circular(borderRadius),
               borderSide: BorderSide(
-                color: theme.colorScheme.primary,
+                color: primaryColor,
                 width: 2,
               ),
             ),
             errorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+              borderRadius: BorderRadius.circular(borderRadius),
               borderSide: BorderSide(
-                color: theme.colorScheme.error.withValues(alpha: 0.5),
+                color: errorColor.withValues(alpha: 0.5),
                 width: 1.5,
               ),
             ),
             focusedErrorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
+              borderRadius: BorderRadius.circular(borderRadius),
               borderSide: BorderSide(
-                color: theme.colorScheme.error,
+                color: errorColor,
                 width: 2,
               ),
             ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: AppDimensions.md,
-              vertical: AppDimensions.md,
-            ),
+            contentPadding: contentPadding,
             errorStyle: AppTypography.bodySmall.copyWith(
-              color: theme.colorScheme.error,
+              color: errorColor,
               fontWeight: FontWeight.w500,
             ),
             errorMaxLines: 2,

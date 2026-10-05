@@ -1,3 +1,4 @@
+// lib/models/product_variant.dart
 class ProductVariant {
   final String id;
   final String productId;
@@ -10,9 +11,10 @@ class ProductVariant {
   final int reorderLevel;
   final bool isDefault;
   final bool isArchived;
-  final String? imageUrl; // NEW: variant image URL
+  final String? imageUrl;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final int version; // NEW: optimistic locking
 
   ProductVariant({
     required this.id,
@@ -26,9 +28,10 @@ class ProductVariant {
     this.reorderLevel = 5,
     this.isDefault = false,
     this.isArchived = false,
-    this.imageUrl, // NEW
+    this.imageUrl,
     required this.createdAt,
     required this.updatedAt,
+    this.version = 1,
   });
 
   factory ProductVariant.fromJson(Map<String, dynamic> json) => ProductVariant(
@@ -43,9 +46,10 @@ class ProductVariant {
         reorderLevel: json['reorder_level'] as int? ?? 5,
         isDefault: json['is_default'] as bool? ?? false,
         isArchived: json['is_archived'] as bool? ?? false,
-        imageUrl: json['image_url'] as String?, // NEW
+        imageUrl: json['image_url'] as String?,
         createdAt: DateTime.parse(json['created_at'] as String),
         updatedAt: DateTime.parse(json['updated_at'] as String),
+        version: json['version'] as int? ?? 1,
       );
 
   Map<String, dynamic> toJson() => {
@@ -59,7 +63,8 @@ class ProductVariant {
         'reorder_level': reorderLevel,
         'is_default': isDefault,
         'is_archived': isArchived,
-        'image_url': imageUrl, // NEW
+        'image_url': imageUrl,
+        'version': version,
       };
 
   bool get isLowStock => stock <= reorderLevel;
@@ -77,6 +82,7 @@ class ProductVariant {
     if (isDefault != other.isDefault) changes['isDefault'] = {'old': isDefault, 'new': other.isDefault};
     if (isArchived != other.isArchived) changes['isArchived'] = {'old': isArchived, 'new': other.isArchived};
     if (imageUrl != other.imageUrl) changes['imageUrl'] = {'old': imageUrl, 'new': other.imageUrl};
+    if (version != other.version) changes['version'] = {'old': version, 'new': other.version};
     return VariantChangeInfo(changes);
   }
 
@@ -93,9 +99,10 @@ class ProductVariant {
     int? reorderLevel,
     bool? isDefault,
     bool? isArchived,
-    String? imageUrl, // NEW
+    String? imageUrl,
     DateTime? createdAt,
     DateTime? updatedAt,
+    int? version,
   }) {
     return ProductVariant(
       id: id ?? this.id,
@@ -112,6 +119,7 @@ class ProductVariant {
       imageUrl: imageUrl ?? this.imageUrl,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      version: version ?? this.version,
     );
   }
 }

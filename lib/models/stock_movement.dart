@@ -1,6 +1,8 @@
+// lib/models/stock_movement.dart
 class StockMovement {
   final String id;
   final String productId;
+  final String? variantId;        // ✅ NEW: variant ID if applicable
   final int quantityChange;
   final String movementType;
   final String? referenceId;
@@ -13,6 +15,7 @@ class StockMovement {
   StockMovement({
     required this.id,
     required this.productId,
+    this.variantId,               // ✅ added
     required this.quantityChange,
     required this.movementType,
     this.referenceId,
@@ -27,6 +30,7 @@ class StockMovement {
     return StockMovement(
       id: json['id'] as String,
       productId: json['product_id'] as String,
+      variantId: json['variant_id'] as String?,     // ✅ parse variant_id
       quantityChange: json['quantity_change'] as int,
       movementType: json['movement_type'] as String,
       referenceId: json['reference_id'] as String?,
@@ -41,6 +45,7 @@ class StockMovement {
   Map<String, dynamic> toJson() => {
     'id': id,
     'product_id': productId,
+    'variant_id': variantId,       // ✅ include variant_id
     'quantity_change': quantityChange,
     'movement_type': movementType,
     'reference_id': referenceId,
@@ -48,6 +53,36 @@ class StockMovement {
     'created_at': createdAt.toIso8601String(),
     'created_by': createdBy,
   };
+
+  // ─── copyWith ──────────────────────────────────────────────────
+
+  StockMovement copyWith({
+    String? id,
+    String? productId,
+    String? variantId,
+    int? quantityChange,
+    String? movementType,
+    String? referenceId,
+    String? notes,
+    DateTime? createdAt,
+    String? createdBy,
+    String? productName,
+    String? userEmail,
+  }) {
+    return StockMovement(
+      id: id ?? this.id,
+      productId: productId ?? this.productId,
+      variantId: variantId ?? this.variantId,
+      quantityChange: quantityChange ?? this.quantityChange,
+      movementType: movementType ?? this.movementType,
+      referenceId: referenceId ?? this.referenceId,
+      notes: notes ?? this.notes,
+      createdAt: createdAt ?? this.createdAt,
+      createdBy: createdBy ?? this.createdBy,
+      productName: productName ?? this.productName,
+      userEmail: userEmail ?? this.userEmail,
+    );
+  }
 
   // ─── Convenience getters ──────────────────────────────────────
 
@@ -73,7 +108,7 @@ class StockMovement {
     if (notes?.contains('Price:') ?? false) {
       return 'Price Change';
     } else if (notes?.contains('Stock:') ?? false) {
-      return 'Stock'; // ✅ Simplified to just "Stock"
+      return 'Stock';
     }
     return 'Adjustment';
   }

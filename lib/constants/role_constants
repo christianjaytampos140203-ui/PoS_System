@@ -1,0 +1,12 @@
+// lib/constants/role_constants.dart
+class AppRoles {
+  static const String admin = 'admin';
+  static const String cashier = 'cashier';
+  static const String pending = 'pending';
+}
+
+class AppStatus {
+  static const String active = 'active';
+  static const String archived = 'archived';
+  static const String locked = 'locked';
+}

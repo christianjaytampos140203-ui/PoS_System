@@ -1,3 +1,4 @@
+// lib/models/product.dart
 import 'product_variant.dart';
 
 class Product {
@@ -17,6 +18,7 @@ class Product {
   final List<ProductVariant> variants;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final int version;
 
   Product({
     required this.id,
@@ -35,11 +37,9 @@ class Product {
     this.variants = const [],
     required this.createdAt,
     required this.updatedAt,
+    this.version = 1,
   });
 
-  /// Total available stock:
-  /// - If the product has variants, return **base stock + sum of non-archived variant stocks**.
-  /// - Otherwise, return the product's own stock.
   int get totalStock {
     if (hasVariants && variants.isNotEmpty) {
       final variantSum = variants
@@ -50,10 +50,15 @@ class Product {
     return stock;
   }
 
-  /// List of active (non-archived) variants.
   List<ProductVariant> get activeVariants => variants.where((v) => !v.isArchived).toList();
 
   bool get isLowStock => totalStock <= reorderLevel && totalStock > 0 && !isArchived;
+
+  // ─── NEW: base stock status ──────────────────────────────────────
+  bool get isBaseOutOfStock => stock <= 0;
+  bool get isBaseLowStock => stock > 0 && stock <= reorderLevel;
+  bool get hasLowStockVariants => variants.any((v) => !v.isArchived && v.isLowStock);
+  bool get hasOutOfStockVariants => variants.any((v) => !v.isArchived && v.stock <= 0);
 
   // ─── Change detection helpers ──────────────────────────────────────
   ProductChangeInfo compareTo(Product other) {
@@ -67,11 +72,10 @@ class Product {
     if (category != other.category) changes['category'] = {'old': category, 'new': other.category};
     if (supplierId != other.supplierId) changes['supplierId'] = {'old': supplierId, 'new': other.supplierId};
     if (isArchived != other.isArchived) changes['isArchived'] = {'old': isArchived, 'new': other.isArchived};
-    // Note: hasVariants, variants, id, createdAt, updatedAt are not compared for changes
+    if (version != other.version) changes['version'] = {'old': version, 'new': other.version};
     return ProductChangeInfo(changes);
   }
 
-  // ─── CopyWith ──────────────────────────────────────────────────────
   Product copyWith({
     String? id,
     String? name,
@@ -89,6 +93,7 @@ class Product {
     List<ProductVariant>? variants,
     DateTime? createdAt,
     DateTime? updatedAt,
+    int? version,
   }) {
     return Product(
       id: id ?? this.id,
@@ -107,6 +112,7 @@ class Product {
       variants: variants ?? this.variants,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      version: version ?? this.version,
     );
   }
 
@@ -137,6 +143,7 @@ class Product {
       variants: variants,
       createdAt: DateTime.parse(json['created_at'] as String),
       updatedAt: DateTime.parse(json['updated_at'] as String),
+      version: json['version'] as int? ?? 1,
     );
   }
 
@@ -152,6 +159,7 @@ class Product {
         'is_archived': isArchived,
         'supplier_id': supplierId,
         'has_variants': hasVariants,
+        'version': version,
       };
 }
 

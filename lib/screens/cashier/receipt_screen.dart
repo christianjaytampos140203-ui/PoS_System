@@ -1,6 +1,8 @@
+// lib/screens/cashier/receipt_screen.dart
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+import 'package:retail_pos/screens/responsive/responsive_widgets.dart';
 
 // Theme
 import '../../theme/app_colors.dart';
@@ -10,6 +12,7 @@ import '../../theme/app_dimensions.dart';
 // Models & Providers
 import '../../models/sale.dart';
 import '../../providers/cart_provider.dart';
+import 'widgets/print_service.dart';
 
 class ReceiptScreen extends StatelessWidget {
   final Sale sale;
@@ -25,7 +28,6 @@ class ReceiptScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final formatter = NumberFormat.currency(locale: 'en_PH', symbol: '₱', decimalDigits: 2);
 
-    // ─── Compute subtotal from items ──────────────────────────────
     final subtotalFromItems = items.fold(0.0, (sum, item) => sum + (item.product.price * item.quantity));
     final subtotal = subtotalFromItems > 0 ? subtotalFromItems : sale.subtotal;
 
@@ -33,8 +35,32 @@ class ReceiptScreen extends StatelessWidget {
     final taxAmount = sale.taxAmount ?? 0.0;
     final total = (sale.total > 0) ? sale.total : (subtotal - discountAmount + taxAmount);
 
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isSmall = screenWidth < 500;
+    final double maxWidth = ResponsiveValue<double>(
+      smallMobile: double.infinity,
+      largeMobile: double.infinity,
+      tablet: 480,
+      smallDesktop: 480,
+      desktop: 480,
+      ultraWide: 520,
+    ).resolve(context);
+
+    final EdgeInsets padding = ResponsiveValue<EdgeInsets>(
+      smallMobile: const EdgeInsets.all(AppDimensions.md),
+      largeMobile: const EdgeInsets.all(AppDimensions.lg),
+      tablet: const EdgeInsets.all(AppDimensions.lg),
+      smallDesktop: const EdgeInsets.all(AppDimensions.lg),
+      desktop: const EdgeInsets.all(AppDimensions.lg),
+      ultraWide: const EdgeInsets.all(AppDimensions.xl),
+    ).resolve(context);
+
+    final double borderRadius = ResponsiveValue<double>(
+      smallMobile: AppDimensions.radiusLarge,
+      largeMobile: AppDimensions.radiusXLarge,
+      tablet: AppDimensions.radiusXLarge,
+      smallDesktop: AppDimensions.radiusXLarge,
+      desktop: AppDimensions.radiusXLarge,
+      ultraWide: AppDimensions.radiusXXLarge,
+    ).resolve(context);
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -42,13 +68,20 @@ class ReceiptScreen extends StatelessWidget {
         title: Text(
           'Receipt',
           style: AppTypography.headingSmall.copyWith(
-            fontSize: 20,
+            fontSize: ResponsiveValue<double>(
+              smallMobile: 16,
+              largeMobile: 18,
+              tablet: 20,
+              smallDesktop: 20,
+              desktop: 20,
+              ultraWide: 22,
+            ).resolve(context),
             fontWeight: FontWeight.w600,
             color: AppColors.textPrimary,
           ),
         ),
         backgroundColor: AppColors.surface,
-        elevation: 0,
+        elevation: AppDimensions.elevationNone,
         leading: IconButton(
           icon: const Icon(PhosphorIcons.x, color: AppColors.textSecondary),
           onPressed: () => _goBackToDashboard(context),
@@ -56,12 +89,12 @@ class ReceiptScreen extends StatelessWidget {
       ),
       body: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(AppDimensions.lg),
+          padding: const EdgeInsets.all(AppDimensions.md),
           child: Container(
-            constraints: const BoxConstraints(maxWidth: 480),
+            constraints: BoxConstraints(maxWidth: maxWidth),
             decoration: BoxDecoration(
               color: AppColors.surface,
-              borderRadius: BorderRadius.circular(AppDimensions.radiusXLarge),
+              borderRadius: BorderRadius.circular(borderRadius),
               boxShadow: [
                 BoxShadow(
                   color: AppColors.cardShadow.withValues(alpha: 0.06),
@@ -70,30 +103,37 @@ class ReceiptScreen extends StatelessWidget {
                 ),
               ],
             ),
-            padding: EdgeInsets.all(isSmall ? AppDimensions.md : AppDimensions.lg),
+            padding: padding,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // ─── Store Header ──────────────────────────────────
+                // Store Header
                 Center(
                   child: Column(
                     children: [
                       Container(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.all(AppDimensions.md),
                         decoration: BoxDecoration(
                           gradient: AppColors.primaryGradient,
                           shape: BoxShape.circle,
                           boxShadow: [
                             BoxShadow(
                               color: AppColors.primary.withValues(alpha: 0.2),
-                              blurRadius: 16,
+                              blurRadius: AppDimensions.elevationHigh,
                               offset: const Offset(0, 4),
                             ),
                           ],
                         ),
                         child: Icon(
                           PhosphorIcons.storefront,
-                          size: 32,
+                          size: ResponsiveValue<double>(
+                            smallMobile: 28,
+                            largeMobile: 30,
+                            tablet: 32,
+                            smallDesktop: 32,
+                            desktop: 32,
+                            ultraWide: 36,
+                          ).resolve(context),
                           color: Colors.white,
                         ),
                       ),
@@ -103,26 +143,40 @@ class ReceiptScreen extends StatelessWidget {
                         style: AppTypography.headingMedium.copyWith(
                           fontWeight: FontWeight.bold,
                           color: AppColors.textPrimary,
+                          fontSize: ResponsiveValue<double>(
+                            smallMobile: 18,
+                            largeMobile: 20,
+                            tablet: 22,
+                            smallDesktop: 22,
+                            desktop: 22,
+                            ultraWide: 24,
+                          ).resolve(context),
                         ),
                       ),
                       Text(
                         'Receipt',
                         style: AppTypography.bodyMedium.copyWith(
-                          fontSize: 13,
+                          fontSize: ResponsiveValue<double>(
+                            smallMobile: 12,
+                            largeMobile: 13,
+                            tablet: 13,
+                            smallDesktop: 13,
+                            desktop: 13,
+                            ultraWide: 14,
+                          ).resolve(context),
                           color: AppColors.textMuted,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
                       const SizedBox(height: AppDimensions.md),
-                      // Order ID & Date chips
                       Wrap(
                         spacing: AppDimensions.sm,
                         runSpacing: AppDimensions.xs,
                         alignment: WrapAlignment.center,
                         children: [
-                          _buildInfoChip('Order', '#${sale.id.substring(0, 8).toUpperCase()}'),
-                          _buildInfoChip('Date', DateFormat('dd MMM yyyy, HH:mm').format(sale.createdAt)),
-                          _buildInfoChip('Payment', sale.paymentMethod.toUpperCase()),
+                          _buildInfoChip(context, 'Order', '#${sale.id.substring(0, 8).toUpperCase()}'),
+                          _buildInfoChip(context, 'Date', DateFormat('dd MMM yyyy, HH:mm').format(sale.createdAt)),
+                          _buildInfoChip(context, 'Payment', sale.paymentMethod.toUpperCase()),
                         ],
                       ),
                     ],
@@ -132,12 +186,19 @@ class ReceiptScreen extends StatelessWidget {
                 const Divider(color: AppColors.border, height: 1),
                 const SizedBox(height: AppDimensions.md),
 
-                // ─── Items List ────────────────────────────────────
+                // Items List
                 Row(
                   children: [
                     Icon(
                       PhosphorIcons.list,
-                      size: AppDimensions.iconSmall,
+                      size: ResponsiveValue<double>(
+                        smallMobile: AppDimensions.iconSmall,
+                        largeMobile: AppDimensions.iconSmall,
+                        tablet: AppDimensions.iconMedium,
+                        smallDesktop: AppDimensions.iconMedium,
+                        desktop: AppDimensions.iconMedium,
+                        ultraWide: AppDimensions.iconMedium,
+                      ).resolve(context),
                       color: AppColors.primary,
                     ),
                     const SizedBox(width: AppDimensions.xs),
@@ -146,7 +207,14 @@ class ReceiptScreen extends StatelessWidget {
                       style: AppTypography.labelLarge.copyWith(
                         fontWeight: FontWeight.w600,
                         color: AppColors.textSecondary,
-                        fontSize: 14,
+                        fontSize: ResponsiveValue<double>(
+                          smallMobile: 12,
+                          largeMobile: 13,
+                          tablet: 14,
+                          smallDesktop: 14,
+                          desktop: 14,
+                          ultraWide: 15,
+                        ).resolve(context),
                       ),
                     ),
                     const Spacer(),
@@ -154,7 +222,14 @@ class ReceiptScreen extends StatelessWidget {
                       '${items.length} item${items.length > 1 ? 's' : ''}',
                       style: AppTypography.caption.copyWith(
                         color: AppColors.textMuted,
-                        fontSize: 11,
+                        fontSize: ResponsiveValue<double>(
+                          smallMobile: 10,
+                          largeMobile: 11,
+                          tablet: 11,
+                          smallDesktop: 11,
+                          desktop: 11,
+                          ultraWide: 12,
+                        ).resolve(context),
                       ),
                     ),
                   ],
@@ -180,8 +255,26 @@ class ReceiptScreen extends StatelessWidget {
                       final variant = item.variant;
                       final isVariantArchived = variant?.isArchived ?? false;
 
+                      final double nameFontSize = ResponsiveValue<double>(
+                        smallMobile: 13,
+                        largeMobile: 14,
+                        tablet: 14,
+                        smallDesktop: 14,
+                        desktop: 14,
+                        ultraWide: 15,
+                      ).resolve(context);
+
+                      final double priceFontSize = ResponsiveValue<double>(
+                        smallMobile: 13,
+                        largeMobile: 14,
+                        tablet: 14,
+                        smallDesktop: 14,
+                        desktop: 14,
+                        ultraWide: 15,
+                      ).resolve(context);
+
                       return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        padding: const EdgeInsets.symmetric(vertical: AppDimensions.xxs),
                         child: Row(
                           children: [
                             Expanded(
@@ -193,7 +286,7 @@ class ReceiptScreen extends StatelessWidget {
                                     product.name,
                                     style: AppTypography.bodyMedium.copyWith(
                                       color: isVariantArchived ? Colors.grey.shade500 : AppColors.textPrimary,
-                                      fontSize: 14,
+                                      fontSize: nameFontSize,
                                       fontWeight: FontWeight.w500,
                                       decoration: isVariantArchived ? TextDecoration.lineThrough : null,
                                     ),
@@ -205,7 +298,14 @@ class ReceiptScreen extends StatelessWidget {
                                       variant.variantName,
                                       style: AppTypography.caption.copyWith(
                                         color: isVariantArchived ? Colors.grey.shade500 : AppColors.primary,
-                                        fontSize: 11,
+                                        fontSize: ResponsiveValue<double>(
+                                          smallMobile: 10,
+                                          largeMobile: 11,
+                                          tablet: 11,
+                                          smallDesktop: 11,
+                                          desktop: 11,
+                                          ultraWide: 12,
+                                        ).resolve(context),
                                         fontWeight: FontWeight.w500,
                                         decoration: isVariantArchived ? TextDecoration.lineThrough : null,
                                       ),
@@ -216,7 +316,7 @@ class ReceiptScreen extends StatelessWidget {
                               ),
                             ),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              padding: const EdgeInsets.symmetric(horizontal: AppDimensions.xs, vertical: AppDimensions.xxs),
                               decoration: BoxDecoration(
                                 color: AppColors.borderLight,
                                 borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
@@ -226,7 +326,14 @@ class ReceiptScreen extends StatelessWidget {
                                 style: AppTypography.labelSmall.copyWith(
                                   color: isVariantArchived ? Colors.grey.shade500 : AppColors.textSecondary,
                                   fontWeight: FontWeight.w600,
-                                  fontSize: 12,
+                                  fontSize: ResponsiveValue<double>(
+                                    smallMobile: 11,
+                                    largeMobile: 11,
+                                    tablet: 12,
+                                    smallDesktop: 12,
+                                    desktop: 12,
+                                    ultraWide: 13,
+                                  ).resolve(context),
                                 ),
                               ),
                             ),
@@ -236,7 +343,7 @@ class ReceiptScreen extends StatelessWidget {
                               style: AppTypography.bodyMedium.copyWith(
                                 fontWeight: FontWeight.w600,
                                 color: isVariantArchived ? Colors.grey.shade500 : AppColors.textPrimary,
-                                fontSize: 14,
+                                fontSize: priceFontSize,
                               ),
                             ),
                           ],
@@ -249,7 +356,7 @@ class ReceiptScreen extends StatelessWidget {
                 const Divider(color: AppColors.border, height: 1),
                 const SizedBox(height: AppDimensions.sm),
 
-                // ─── Totals ────────────────────────────────────────
+                // Totals
                 Container(
                   padding: const EdgeInsets.all(AppDimensions.sm),
                   decoration: BoxDecoration(
@@ -261,53 +368,55 @@ class ReceiptScreen extends StatelessWidget {
                   ),
                   child: Column(
                     children: [
-                      _totalRow('Subtotal', formatter.format(subtotal)),
+                      _totalRow(context, 'Subtotal', formatter.format(subtotal)),
                       if (discountAmount > 0)
-                        _totalRow(
-                          'Discount',
-                          '-${formatter.format(discountAmount)}',
-                          color: AppColors.error,
-                        ),
+                        _totalRow(context, 'Discount', '-${formatter.format(discountAmount)}',
+                            color: AppColors.error),
                       if (taxAmount > 0)
-                        _totalRow(
-                          'Tax (12%)',
-                          formatter.format(taxAmount),
-                          color: AppColors.textSecondary,
-                        ),
+                        _totalRow(context, 'Tax (12%)', formatter.format(taxAmount),
+                            color: AppColors.textSecondary),
                       const Divider(color: AppColors.border, height: 1),
                       const SizedBox(height: AppDimensions.xs),
                       _totalRow(
+                        context,
                         'Total',
                         formatter.format(total),
                         isBold: true,
-                        fontSize: 18,
+                        fontSize: ResponsiveValue<double>(
+                          smallMobile: 16,
+                          largeMobile: 17,
+                          tablet: 18,
+                          smallDesktop: 18,
+                          desktop: 18,
+                          ultraWide: 20,
+                        ).resolve(context),
                         color: AppColors.primary,
                       ),
                       const SizedBox(height: AppDimensions.xs),
                       const Divider(color: AppColors.border, height: 1),
                       const SizedBox(height: AppDimensions.xs),
-                      _totalRow(
-                        'Amount Paid',
-                        formatter.format(sale.paidAmount),
-                        color: AppColors.textSecondary,
-                      ),
-                      _totalRow(
-                        'Change',
-                        formatter.format(sale.changeAmount),
-                        isBold: true,
-                        color: AppColors.success,
-                      ),
+                      _totalRow(context, 'Amount Paid', formatter.format(sale.paidAmount),
+                          color: AppColors.textSecondary),
+                      _totalRow(context, 'Change', formatter.format(sale.changeAmount),
+                          isBold: true, color: AppColors.success),
                     ],
                   ),
                 ),
                 const SizedBox(height: AppDimensions.md),
 
-                // ─── Footer Message ────────────────────────────────
+                // Footer Message
                 Center(
                   child: Text(
                     'Thank you for your purchase!',
                     style: AppTypography.bodyMedium.copyWith(
-                      fontSize: 14,
+                      fontSize: ResponsiveValue<double>(
+                        smallMobile: 13,
+                        largeMobile: 14,
+                        tablet: 14,
+                        smallDesktop: 14,
+                        desktop: 14,
+                        ultraWide: 15,
+                      ).resolve(context),
                       color: AppColors.textSecondary,
                       fontStyle: FontStyle.italic,
                       fontWeight: FontWeight.w500,
@@ -320,38 +429,90 @@ class ReceiptScreen extends StatelessWidget {
                     'Payment Method: ${sale.paymentMethod.toUpperCase()}',
                     style: AppTypography.caption.copyWith(
                       color: AppColors.textMuted,
-                      fontSize: 12,
+                      fontSize: ResponsiveValue<double>(
+                        smallMobile: 10,
+                        largeMobile: 11,
+                        tablet: 12,
+                        smallDesktop: 12,
+                        desktop: 12,
+                        ultraWide: 13,
+                      ).resolve(context),
                     ),
                   ),
                 ),
                 const SizedBox(height: AppDimensions.md),
 
-                // ─── Actions ──────────────────────────────────────
+                // ─── UPDATED: Only Receipt & Done buttons, both prominent ──
                 Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: const Text('Print function coming soon'),
-                              duration: const Duration(seconds: 1),
-                              backgroundColor: AppColors.primary.withValues(alpha: 0.9),
-                            ),
-                          );
+                      child: ElevatedButton.icon(
+                        onPressed: () async {
+                          try {
+                            await PrintService.printReceipt(
+                              sale: sale,
+                              items: items,
+                              subtotal: subtotal,
+                              discount: discountAmount,
+                              tax: taxAmount,
+                              total: total,
+                              paid: sale.paidAmount,
+                              change: sale.changeAmount,
+                            );
+                          } catch (e) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Print failed: ${e.toString()}'),
+                                backgroundColor: AppColors.error,
+                                duration: const Duration(seconds: 3),
+                              ),
+                            );
+                          }
                         },
-                        icon: const Icon(PhosphorIcons.printer, size: AppDimensions.iconSmall),
-                        label: Text(
-                          'Print',
-                          style: AppTypography.buttonText.copyWith(fontSize: 14),
+                        icon: Icon(
+                          PhosphorIcons.receipt,
+                          size: ResponsiveValue<double>(
+                            smallMobile: AppDimensions.iconSmall,
+                            largeMobile: AppDimensions.iconSmall,
+                            tablet: AppDimensions.iconMedium,
+                            smallDesktop: AppDimensions.iconMedium,
+                            desktop: AppDimensions.iconMedium,
+                            ultraWide: AppDimensions.iconMedium,
+                          ).resolve(context),
+                          color: Colors.white,
                         ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.primary,
-                          side: BorderSide(color: AppColors.border),
-                          padding: const EdgeInsets.symmetric(vertical: AppDimensions.md),
+                        label: Text(
+                          'Receipt',
+                          style: AppTypography.buttonText.copyWith(
+                            fontSize: ResponsiveValue<double>(
+                              smallMobile: 13,
+                              largeMobile: 14,
+                              tablet: 14,
+                              smallDesktop: 14,
+                              desktop: 14,
+                              ultraWide: 15,
+                            ).resolve(context),
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          padding: EdgeInsets.symmetric(
+                            vertical: ResponsiveValue<double>(
+                              smallMobile: AppDimensions.md,
+                              largeMobile: AppDimensions.md,
+                              tablet: AppDimensions.md,
+                              smallDesktop: AppDimensions.md,
+                              desktop: AppDimensions.md,
+                              ultraWide: AppDimensions.md,
+                            ).resolve(context),
+                          ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
                           ),
+                          elevation: AppDimensions.elevationLow,
                         ),
                       ),
                     ),
@@ -359,18 +520,46 @@ class ReceiptScreen extends StatelessWidget {
                     Expanded(
                       child: ElevatedButton.icon(
                         onPressed: () => _goBackToDashboard(context),
-                        icon: const Icon(PhosphorIcons.check, size: AppDimensions.iconSmall),
+                        icon: Icon(
+                          PhosphorIcons.check,
+                          size: ResponsiveValue<double>(
+                            smallMobile: AppDimensions.iconSmall,
+                            largeMobile: AppDimensions.iconSmall,
+                            tablet: AppDimensions.iconMedium,
+                            smallDesktop: AppDimensions.iconMedium,
+                            desktop: AppDimensions.iconMedium,
+                            ultraWide: AppDimensions.iconMedium,
+                          ).resolve(context),
+                          color: Colors.white,
+                        ),
                         label: Text(
                           'Done',
                           style: AppTypography.buttonText.copyWith(
-                            fontSize: 14,
+                            fontSize: ResponsiveValue<double>(
+                              smallMobile: 13,
+                              largeMobile: 14,
+                              tablet: 14,
+                              smallDesktop: 14,
+                              desktop: 14,
+                              ultraWide: 15,
+                            ).resolve(context),
                             fontWeight: FontWeight.w600,
+                            color: Colors.white,
                           ),
                         ),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
+                          backgroundColor: AppColors.success,
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: AppDimensions.md),
+                          padding: EdgeInsets.symmetric(
+                            vertical: ResponsiveValue<double>(
+                              smallMobile: AppDimensions.md,
+                              largeMobile: AppDimensions.md,
+                              tablet: AppDimensions.md,
+                              smallDesktop: AppDimensions.md,
+                              desktop: AppDimensions.md,
+                              ultraWide: AppDimensions.md,
+                            ).resolve(context),
+                          ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
                           ),
@@ -386,7 +575,14 @@ class ReceiptScreen extends StatelessWidget {
                     '© ${DateTime.now().year} Retail POS',
                     style: AppTypography.caption.copyWith(
                       color: AppColors.textMuted,
-                      fontSize: 11,
+                      fontSize: ResponsiveValue<double>(
+                        smallMobile: 10,
+                        largeMobile: 11,
+                        tablet: 11,
+                        smallDesktop: 11,
+                        desktop: 11,
+                        ultraWide: 12,
+                      ).resolve(context),
                     ),
                   ),
                 ),
@@ -398,10 +594,18 @@ class ReceiptScreen extends StatelessWidget {
     );
   }
 
-  // ─── Info Chip ──────────────────────────────────────────────────
-  Widget _buildInfoChip(String label, String value) {
+  Widget _buildInfoChip(BuildContext context, String label, String value) {
+    final double fontSize = ResponsiveValue<double>(
+      smallMobile: 10,
+      largeMobile: 11,
+      tablet: 11,
+      smallDesktop: 11,
+      desktop: 11,
+      ultraWide: 12,
+    ).resolve(context);
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: AppDimensions.sm, vertical: AppDimensions.xs),
       decoration: BoxDecoration(
         color: AppColors.surfaceVariant,
         borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
@@ -417,7 +621,7 @@ class ReceiptScreen extends StatelessWidget {
             style: AppTypography.caption.copyWith(
               fontWeight: FontWeight.w600,
               color: AppColors.textSecondary,
-              fontSize: 11,
+              fontSize: fontSize,
             ),
           ),
           Text(
@@ -425,7 +629,7 @@ class ReceiptScreen extends StatelessWidget {
             style: AppTypography.caption.copyWith(
               fontWeight: FontWeight.w500,
               color: AppColors.textPrimary,
-              fontSize: 11,
+              fontSize: fontSize,
             ),
           ),
         ],
@@ -433,8 +637,8 @@ class ReceiptScreen extends StatelessWidget {
     );
   }
 
-  // ─── Total Row ──────────────────────────────────────────────────
   Widget _totalRow(
+    BuildContext context,
     String label,
     String value, {
     bool isBold = false,
@@ -442,7 +646,7 @@ class ReceiptScreen extends StatelessWidget {
     Color color = AppColors.textPrimary,
   }) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(vertical: AppDimensions.xxs),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [

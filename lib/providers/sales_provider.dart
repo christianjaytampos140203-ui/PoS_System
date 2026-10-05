@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/sale_service.dart';
 import '../models/sale.dart';
+import '../utils/logger.dart';
 
 class SalesProvider extends ChangeNotifier {
   final SaleService _service = SaleService();
@@ -14,7 +15,8 @@ class SalesProvider extends ChangeNotifier {
   RealtimeChannel? _channel;
   Timer? _debounceTimer;
   String _currentSalesHash = '';
-  static const _debounceDuration = Duration(milliseconds: 500);
+  static const _debounceDuration = Duration(milliseconds: 300); // NEW: debounce
+  static const _loadingTimeout = Duration(seconds: 30);
 
   List<Sale> get sales => _sales;
   List<Map<String, dynamic>> get salesDetails => _salesDetails;
@@ -89,7 +91,6 @@ class SalesProvider extends ChangeNotifier {
           schema: 'public',
           table: 'sales',
           callback: (payload) {
-            debugPrint('🔄 Sales real‑time event on sales: ${payload.eventType}');
             _scheduleRefresh();
           },
         )
@@ -98,41 +99,37 @@ class SalesProvider extends ChangeNotifier {
           schema: 'public',
           table: 'sale_items',
           callback: (payload) {
-            debugPrint('🔄 Sales real‑time event on sale_items: ${payload.eventType}');
             _scheduleRefresh();
           },
         )
         .subscribe((status, [error]) {
           if (error != null) {
-            debugPrint('❌ Sales real‑time subscription error: $error');
             Future.delayed(const Duration(seconds: 5), () {
               if (_channel != null) {
                 _channel?.subscribe();
               }
             });
-          } else {
-            debugPrint('✅ Sales real‑time subscribed (sales & sale_items)');
           }
         });
   }
 
+  // ─── NEW: Debounced refresh ──────────────────────────────────────
   void _scheduleRefresh() {
     _debounceTimer?.cancel();
     _debounceTimer = Timer(_debounceDuration, _handleRealtimeEvent);
   }
 
-  /// Handle real‑time events – always reload and notify.
+  /// Handle real‑time events – always reload and notify, but debounced.
   Future<void> _handleRealtimeEvent() async {
-    debugPrint('🔄 Real‑time event: refreshing sales...');
-
-    // Always refresh both basic sales and details
-    await _loadSales(forceRefresh: true, showLoading: false);
-    await _loadSalesWithDetails(forceRefresh: true, showLoading: false);
-
-    // Update hash and notify (no hash check – always notify to ensure UI updates)
-    _currentSalesHash = _computeSalesHash(_sales);
-    notifyListeners();
-    debugPrint('📬 Sales refreshed: ${_sales.length} total, ${_salesDetails.length} details');
+    try {
+      await _loadSales(forceRefresh: true, showLoading: false);
+      await _loadSalesWithDetails(forceRefresh: true, showLoading: false);
+      _currentSalesHash = _computeSalesHash(_sales);
+    } catch (e) {
+      // silent
+    } finally {
+      notifyListeners();
+    }
   }
 
   // ─── Load basic sales ──────────────────────────────────────────────
@@ -142,20 +139,19 @@ class SalesProvider extends ChangeNotifier {
 
   Future<void> _loadSales({bool forceRefresh = false, bool showLoading = true}) async {
     if (!forceRefresh && _sales.isNotEmpty) {
-      debugPrint('⏭️ Skipping sales load – data already exists');
       return;
     }
 
     if (showLoading) _setLoading(true);
     try {
-      _sales = await _service.fetchAllSales();
+      _sales = await _service.fetchAllSales().timeout(_loadingTimeout, onTimeout: () {
+        return <Sale>[];
+      });
       _currentSalesHash = _computeSalesHash(_sales);
       _error = null;
-      debugPrint('✅ Loaded ${_sales.length} sales');
     } catch (e) {
       _error = e.toString();
       _sales = [];
-      debugPrint('❌ Failed to load sales: $e');
     } finally {
       if (showLoading) _setLoading(false);
     }
@@ -168,22 +164,21 @@ class SalesProvider extends ChangeNotifier {
 
   Future<void> _loadSalesWithDetails({bool forceRefresh = false, bool showLoading = true}) async {
     if (!forceRefresh && _salesDetails.isNotEmpty) {
-      debugPrint('⏭️ Skipping sales details load – data already exists');
       return;
     }
 
     if (showLoading) _setLoading(true);
     try {
-      _salesDetails = await _service.fetchSalesWithDetails();
+      _salesDetails = await _service.fetchSalesWithDetails().timeout(_loadingTimeout, onTimeout: () {
+        return <Map<String, dynamic>>[];
+      });
       _error = null;
       _sales = _salesDetails.map((data) => data['sale'] as Sale).toList();
       _currentSalesHash = _computeSalesHash(_sales);
-      debugPrint('✅ Loaded ${_salesDetails.length} sales with details');
     } catch (e) {
       _error = e.toString();
       _salesDetails = [];
       _sales = [];
-      debugPrint('❌ Failed to load sales details: $e');
     } finally {
       if (showLoading) _setLoading(false);
     }
@@ -217,7 +212,9 @@ class SalesProvider extends ChangeNotifier {
   }
 
   void _setLoading(bool value) {
-    _isLoading = value;
-    notifyListeners();
+    if (_isLoading != value) {
+      _isLoading = value;
+      notifyListeners();
+    }
   }
 }

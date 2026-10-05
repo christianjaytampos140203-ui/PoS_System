@@ -1,23 +1,31 @@
+// lib/providers/auth_provider.dart
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/app_user.dart';
 import '../services/auth_service.dart';
-import '../services/user_service.dart';
 import '../services/notification_service_locator.dart';
+import '../services/user_service.dart';
+import '../services/status_service.dart'; // NEW: for session logging
+import '../utils/logger.dart'; // NEW
 
 class AuthProvider extends ChangeNotifier {
   final AuthService _authService = AuthService();
   final UserService _userService = UserService();
+  final StatusService _statusService = StatusService(); // NEW
+
   StreamSubscription<AuthState>? _authStateSubscription;
-  Timer? _activityTimer; // ✅ New: periodic heartbeat to update last_activity_at
+  Timer? _activityTimer;
+  static const Duration _activityInterval = Duration(seconds: 60); // was 45
 
   AppUser? _user;
   bool _isLoading = false;
   String? _errorMessage;
-  bool _initialized = false; // Prevents double init
+  bool _initialized = false;
 
-  // Email verification state
+  bool _loginInProgress = false;
+  bool _signedInHandlerRunning = false;
+
   String? _verifyingEmail;
   bool _emailVerified = false;
 
@@ -27,66 +35,103 @@ class AuthProvider extends ChangeNotifier {
   bool get isAuthenticated => _user != null;
   bool get isEmailVerified => _emailVerified;
   String? get verifyingEmail => _verifyingEmail;
+  bool get hasSession => _authService.currentSession != null;
 
   AuthProvider() {
-    _authStateSubscription = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
-      final event = data.event;
-      final session = data.session;
-      debugPrint('🔄 Auth state change: $event');
+    _authStateSubscription = Supabase.instance.client.auth.onAuthStateChange.listen(
+      (data) {
+        final event = data.event;
+        final session = data.session;
 
-      switch (event) {
-        case AuthChangeEvent.signedIn:
-          _handleSignedIn(session);
-          break;
-        case AuthChangeEvent.signedOut:
-          _handleSignedOut();
-          break;
-        case AuthChangeEvent.tokenRefreshed:
-          debugPrint('🔑 Token refreshed – ignoring');
-          break;
-        case AuthChangeEvent.userUpdated:
-          if (session != null && _user != null && session.user.id == _user!.id) {
-            _fetchUserProfile();
-          }
-          break;
-        default:
-          break;
-      }
-    });
+        switch (event) {
+          case AuthChangeEvent.initialSession:
+            break;
+          case AuthChangeEvent.signedIn:
+            unawaited(_handleSignedIn(session));
+            break;
+          case AuthChangeEvent.signedOut:
+            unawaited(_handleSignedOut());
+            break;
+          case AuthChangeEvent.tokenRefreshed:
+            break;
+          case AuthChangeEvent.userUpdated:
+            if (session != null && _user != null && session.user.id == _user!.id) {
+              unawaited(_fetchUserProfile());
+            }
+            break;
+          case AuthChangeEvent.passwordRecovery:
+            break;
+          default:
+            break;
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        // silent
+      },
+    );
   }
 
   @override
   void dispose() {
-    _activityTimer?.cancel(); // ✅ Cancel timer on dispose
+    _activityTimer?.cancel();
     _authStateSubscription?.cancel();
     super.dispose();
   }
 
-  // ─── Cross‑tab handlers ─────────────────────────────────────────
   Future<void> _handleSignedIn(Session? session) async {
-    if (session == null || _initialized) return;
-    _initialized = true;
+    if (session == null) return;
+    if (_loginInProgress || _signedInHandlerRunning) return;
+
+    _signedInHandlerRunning = true;
     try {
       final user = await _authService.getCurrentUser();
-      if (user != null) {
-        _user = user;
-        await _fetchUserProfile();
-        await _userService.updateLastLogin(_user!.id);
-        await _userService.updateLastActivity(_user!.id); // ✅ Update activity on sign‑in
-        _startActivityTimer(); // ✅ Start periodic heartbeat
-        notifyListeners();
+      if (user == null) return;
+
+      _user = user;
+      _initialized = true;
+
+      await _userService.updateLastLogin(_user!.id);
+      await _userService.updateLastActivity(_user!.id);
+
+      // Log session start in cashier_sessions
+      if (_user!.role == 'cashier' || _user!.role == 'admin') {
+        await _statusService.logSessionStart(_user!.id);
       }
+
+      if (_user!.role == 'pending') {
+        _emailVerified = true;
+        _verifyingEmail = _user!.email;
+      } else {
+        _emailVerified = true;
+      }
+
+      _startActivityTimer();
+      notifyListeners();
+    } on ProfileServiceException catch (e) {
+      _setError(e.toString());
+    } on AuthException catch (e) {
+      _setError(e.message);
     } catch (e) {
-      debugPrint('Error handling cross‑tab sign‑in: $e');
+      _setError('Unable to load your account right now.');
     } finally {
-      _initialized = false;
+      _signedInHandlerRunning = false;
+      notifyListeners();
     }
   }
 
   Future<void> _handleSignedOut() async {
-    debugPrint('🚪 Cross‑tab sign‑out detected');
-    _activityTimer?.cancel(); // ✅ Stop timer on sign‑out
+    _activityTimer?.cancel();
     _activityTimer = null;
+
+    // Log session end if user was logged in
+    if (_user != null) {
+      try {
+        await _statusService.logSessionEnd(_user!.id);
+      } catch (e) {
+        // silent
+      }
+    }
+
     _user = null;
     _verifyingEmail = null;
     _emailVerified = false;
@@ -94,86 +139,178 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ─── Login ──────────────────────────────────────────────────────────
-  Future<bool> login(String email, String password) async {
-    _setLoading(true);
-    _clearError();
+  Future<bool> _checkLockStatus(String email) async {
+    final normalizedEmail = _normalizeEmail(email);
+    if (normalizedEmail.isEmpty) return false;
+
     try {
-      final user = await _authService.signInWithEmailPassword(email, password);
-      if (user != null) {
-        _user = user;
-        await _fetchUserProfile();
-        await _userService.updateLastLogin(_user!.id);
-        await _userService.updateLastActivity(_user!.id); // ✅ Update activity on login
-        _startActivityTimer(); // ✅ Start periodic heartbeat
-        _setLoading(false);
-        return true;
-      } else {
-        _setError('Invalid credentials');
-        _setLoading(false);
-        return false;
-      }
+      final response = await Supabase.instance.client.functions
+          .invoke('pre-check-lock', body: {'email': normalizedEmail})
+          .timeout(const Duration(seconds: 10));
+
+      if (response.status < 200 || response.status >= 300) return false;
+
+      final raw = response.data;
+      final data = raw is Map<String, dynamic>
+          ? raw
+          : raw is Map
+              ? Map<String, dynamic>.from(raw)
+              : <String, dynamic>{};
+
+      return data['locked'] == true;
     } catch (e) {
-      String message = 'Login failed. Please try again.';
-      if (e.toString().contains('Invalid login credentials')) {
-        message = 'Invalid email or password.';
-      } else if (e.toString().contains('email not confirmed')) {
-        message = 'Please verify your email before logging in.';
-      }
-      _setError(message);
-      _setLoading(false);
       return false;
     }
   }
 
-  // ─── Step 1: Send verification email (magic link) ──────────────
+  Future<void> _recordLoginAttempt(String email, bool success) async {
+    final normalizedEmail = _normalizeEmail(email);
+    if (normalizedEmail.isEmpty) return;
+
+    try {
+      await Supabase.instance.client.functions
+          .invoke('record-login-attempt', body: {'email': normalizedEmail, 'success': success})
+          .timeout(const Duration(seconds: 10));
+    } catch (e) {
+      // silent
+    }
+  }
+
+  Future<bool> login(String email, String password) async {
+    if (_loginInProgress) return false;
+
+    _loginInProgress = true;
+    _setLoading(true);
+    _clearError();
+
+    final normalizedEmail = _normalizeEmail(email);
+
+    try {
+      if (normalizedEmail.isEmpty) {
+        _setError('Please enter your email.');
+        return false;
+      }
+      if (password.isEmpty) {
+        _setError('Please enter your password.');
+        return false;
+      }
+
+      final locked = await _checkLockStatus(normalizedEmail);
+      if (locked) {
+        _setError('Account is temporarily locked due to too many failed attempts. Please try again after 15 minutes.');
+        return false;
+      }
+
+      try {
+        final authenticatedUser = await _authService.signInWithEmailPassword(normalizedEmail, password);
+
+        _user = authenticatedUser;
+        _initialized = true;
+        _emailVerified = authenticatedUser.role != 'pending';
+
+        if (authenticatedUser.role == 'pending') {
+          _verifyingEmail = authenticatedUser.email;
+        } else {
+          _verifyingEmail = null;
+        }
+
+        await _recordLoginAttempt(normalizedEmail, true);
+        await _userService.updateLastLogin(_user!.id);
+        await _userService.updateLastActivity(_user!.id);
+
+        // Log session start for cashier/admin
+        if (_user!.role == 'cashier' || _user!.role == 'admin') {
+          await _statusService.logSessionStart(_user!.id);
+        }
+
+        _startActivityTimer();
+
+        notifyListeners();
+        return true;
+      } on AuthException catch (e) {
+        await _recordLoginAttempt(normalizedEmail, false);
+        final lower = e.message.toLowerCase();
+        if (lower.contains('invalid login credentials')) {
+          _setError('Invalid email or password.');
+        } else if (lower.contains('email not confirmed')) {
+          _setError('Please verify your email before logging in.');
+        } else {
+          _setError(e.message);
+        }
+        return false;
+      } on ProfileServiceException catch (e) {
+        _setError(e.toString());
+        return false;
+      } catch (e) {
+        _setError('Login service is temporarily unavailable. Please try again.');
+        return false;
+      }
+    } finally {
+      _loginInProgress = false;
+      _setLoading(false);
+    }
+  }
+
   Future<bool> sendEmailVerification(String email) async {
     _setLoading(true);
     _clearError();
+
     try {
-      if (!email.toLowerCase().endsWith('@gmail.com')) {
-        _setError('Only Gmail addresses are allowed');
-        _setLoading(false);
+      final normalizedEmail = _normalizeEmail(email);
+      if (!normalizedEmail.endsWith('@gmail.com')) {
+        _setError('Only Gmail addresses are allowed.');
         return false;
       }
-      await _authService.sendMagicLink(email);
-      _verifyingEmail = email;
+
+      await _authService.sendMagicLink(normalizedEmail);
+      _verifyingEmail = normalizedEmail;
       _emailVerified = false;
-      _setLoading(false);
       return true;
+    } on AuthException catch (e) {
+      _setError(e.message);
+      return false;
     } catch (e) {
-      _setError(e.toString());
+      _setError('Failed to send verification email.');
+      return false;
+    } finally {
       _setLoading(false);
-      return false;
     }
   }
 
-  // ─── Check if the current session matches the verifying email ──
   Future<bool> checkEmailVerification() async {
-    if (_verifyingEmail == null) return false;
+    final verifyingEmail = _verifyingEmail;
+    if (verifyingEmail == null) return false;
+
     try {
+      final normalizedExpected = _normalizeEmail(verifyingEmail);
       final session = _authService.currentSession;
-      if (session != null) {
-        final userEmail = session.user.email;
-        if (userEmail != null && userEmail == _verifyingEmail) {
-          _emailVerified = true;
-          final user = await _authService.getCurrentUser();
-          if (user != null) {
-            _user = user;
-            await _fetchUserProfile();
-          }
-          notifyListeners();
-          return true;
-        }
+      if (session == null) return false;
+
+      final userEmail = session.user.email;
+      if (userEmail == null || _normalizeEmail(userEmail) != normalizedExpected) {
+        return false;
       }
+
+      _emailVerified = true;
+
+      final user = await _authService.getCurrentUser();
+      if (user != null) {
+        _user = user;
+        _initialized = true;
+        await _fetchUserProfile();
+        _startActivityTimer();
+      }
+
+      notifyListeners();
+      return true;
+    } on ProfileServiceException catch (e) {
+      _setError(e.toString());
       return false;
     } catch (e) {
-      debugPrint('Error checking verification: $e');
       return false;
     }
   }
 
-  // ─── Step 2: Complete sign‑up (set password + profile) ──────────
   Future<bool> completeSignUp({
     required String name,
     required String email,
@@ -183,26 +320,24 @@ class AuthProvider extends ChangeNotifier {
   }) async {
     _setLoading(true);
     _clearError();
+
     try {
       if (_user == null) {
         final user = await _authService.getCurrentUser();
-        if (user != null) {
-          _user = user;
-          await _fetchUserProfile();
-        } else {
+        if (user == null) {
           _setError('User not found. Please try again.');
-          _setLoading(false);
           return false;
         }
+        _user = user;
       }
 
-      if (_user!.role == 'pending' && _user!.email == email) {
-        debugPrint('✅ User is pending and email matches – skipping verification check.');
+      final normalizedEmail = _normalizeEmail(email);
+
+      if (_user!.role == 'pending' && _normalizeEmail(_user!.email) == normalizedEmail) {
         _emailVerified = true;
-        _verifyingEmail = email;
-      } else if (!_emailVerified || email != _verifyingEmail) {
+        _verifyingEmail = normalizedEmail;
+      } else if (!_emailVerified || _normalizeEmail(_verifyingEmail ?? '') != normalizedEmail) {
         _setError('Email not verified. Please verify your email first.');
-        _setLoading(false);
         return false;
       }
 
@@ -214,160 +349,217 @@ class AuthProvider extends ChangeNotifier {
         role: role,
         avatarUrl: null,
       );
-
       await _authService.signOut();
 
-      // ─── System notification for new user registration ──────────
       try {
         await NotificationServiceLocator.I.addNotification(
           title: 'New User Registration',
-          message: '$name ($email) registered as $role.',
+          message: '$name ($normalizedEmail) registered as $role.',
           icon: 'userPlus',
           color: 'primary',
         );
       } catch (e) {
-        debugPrint('⚠️ Failed to add new user notification: $e');
+        // silent
       }
 
       _user = null;
       _emailVerified = false;
       _verifyingEmail = null;
-      _setLoading(false);
+      _initialized = false;
+      notifyListeners();
       return true;
-    } catch (e) {
-      _setError(e.toString());
-      _setLoading(false);
+    } on AuthException catch (e) {
+      _setError(e.message);
       return false;
-    }
-  }
-
-  // ─── Logout ────────────────────────────────────────────────────────
-  Future<void> logout() async {
-    _setLoading(true);
-    try {
-      // ✅ Clear last_activity to mark offline before signing out
-      if (_user != null) {
-        await _userService.clearLastActivity(_user!.id);
-      }
-      // Stop the heartbeat timer
-      _activityTimer?.cancel();
-      _activityTimer = null;
-      await _authService.signOut();
-      _user = null;
-      _verifyingEmail = null;
-      _emailVerified = false;
-      _setLoading(false);
-    } catch (e) {
+    } on ProfileServiceException catch (e) {
       _setError(e.toString());
-      _setLoading(false);
-    }
-  }
-
-  // ─── Check existing session ──────────────────────────────────────
-  Future<bool> checkAuthStatus() async {
-    // Avoid re‑checking if we already have a valid user
-    if (_user != null && _initialized) return true;
-
-    _setLoading(true);
-    _clearError();
-    try {
-      final user = await _authService.getCurrentUser();
-      if (user != null) {
-        _user = user;
-        await _fetchUserProfile();
-        if (_user?.role == 'pending') {
-          _emailVerified = true;
-          _verifyingEmail = _user!.email;
-          debugPrint('✅ Email verified for pending user: ${_user!.email}');
-        }
-        _initialized = true;
-        // ✅ Update activity on every auth check (page refresh, navigation)
-        await _userService.updateLastActivity(_user!.id);
-        _startActivityTimer(); // ✅ Start heartbeat if not already running
-      } else {
-        _user = null;
-        _initialized = false;
-        _activityTimer?.cancel();
-        _activityTimer = null;
-      }
-      return _user != null;
+      return false;
     } catch (e) {
-      _user = null;
-      _setError(e.toString());
+      _setError('Unable to complete registration. Please try again.');
       return false;
     } finally {
       _setLoading(false);
     }
   }
 
-  // ─── Periodic heartbeat to keep last_activity_at fresh ────────────
-  void _startActivityTimer() {
-    _activityTimer?.cancel(); // Cancel any existing timer
-    // Update every 45 seconds to keep activity fresh (within 2‑minute threshold)
-    _activityTimer = Timer.periodic(const Duration(seconds: 45), (timer) async {
-      if (_user != null) {
-        await _userService.updateLastActivity(_user!.id);
-        debugPrint('💓 Heartbeat: updated last_activity_at for ${_user!.email}');
-      } else {
-        timer.cancel();
-        _activityTimer = null;
-      }
-    });
+  Future<void> logout() async {
+    await _performLogout(scope: SignOutScope.local);
   }
 
-  // ─── Public setter to manually set verification state ────────────
+  Future<void> logoutAllDevices() async {
+    await _performLogout(scope: SignOutScope.global);
+  }
+
+  Future<void> _performLogout({required SignOutScope scope}) async {
+    _setLoading(true);
+
+    try {
+      final currentUser = _user;
+      if (currentUser != null) {
+        try {
+          await _userService.clearLastActivity(currentUser.id);
+          // Log session end before logging out
+          await _statusService.logSessionEnd(currentUser.id);
+        } catch (e) {
+          // silent
+        }
+      }
+
+      _activityTimer?.cancel();
+      _activityTimer = null;
+
+      if (scope == SignOutScope.global) {
+        await _authService.signOutAllDevices();
+      } else {
+        await _authService.signOut();
+      }
+
+      _user = null;
+      _verifyingEmail = null;
+      _emailVerified = false;
+      _initialized = false;
+      _loginInProgress = false;
+
+      await _clearLocalPersistentData();
+      notifyListeners();
+    } on AuthException catch (e) {
+      _user = null;
+      _verifyingEmail = null;
+      _emailVerified = false;
+      _initialized = false;
+      _loginInProgress = false;
+      _setError('Logout failed: ${e.message}');
+    } catch (e) {
+      _user = null;
+      _verifyingEmail = null;
+      _emailVerified = false;
+      _initialized = false;
+      _loginInProgress = false;
+      _setError('Logout failed. Please try again.');
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  Future<void> _clearLocalPersistentData() async {
+    // placeholder
+  }
+
+  Future<bool> checkAuthStatus() async {
+    if (_user != null && _initialized) return true;
+
+    _setLoading(true);
+    _clearError();
+
+    try {
+      final session = _authService.currentSession;
+      if (session == null) {
+        _user = null;
+        _initialized = false;
+        _activityTimer?.cancel();
+        _activityTimer = null;
+        return false;
+      }
+
+      final user = await _authService.getCurrentUser();
+      if (user == null) {
+        _user = null;
+        _initialized = false;
+        return false;
+      }
+
+      _user = user;
+      _initialized = true;
+
+      if (_user!.role == 'pending') {
+        _emailVerified = true;
+        _verifyingEmail = _user!.email;
+      } else {
+        _emailVerified = true;
+        _verifyingEmail = null;
+      }
+
+      await _userService.updateLastActivity(_user!.id);
+      _startActivityTimer();
+      notifyListeners();
+      return true;
+    } on ProfileServiceException catch (e) {
+      _initialized = false;
+      _setError(e.toString());
+      return false;
+    } on AuthException catch (e) {
+      _user = null;
+      _initialized = false;
+      _setError(e.message);
+      return false;
+    } catch (e) {
+      _initialized = false;
+      _setError('Unable to restore your session right now.');
+      return false;
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  void _startActivityTimer() {
+    _activityTimer?.cancel();
+    _activityTimer = Timer.periodic(
+      _activityInterval,
+      (timer) async {
+        final currentUser = _user;
+        if (currentUser == null) {
+          timer.cancel();
+          _activityTimer = null;
+          return;
+        }
+        try {
+          await _userService.updateLastActivity(currentUser.id);
+        } catch (e) {
+          // silent
+        }
+      },
+    );
+  }
+
   void setVerificationState(String email, {bool verified = true}) {
     _emailVerified = verified;
-    _verifyingEmail = email;
+    _verifyingEmail = _normalizeEmail(email);
     notifyListeners();
-    debugPrint('🔄 setVerificationState: email=$email, verified=$verified');
   }
 
-  // ─── Refresh user profile ────────────────────────────────────────
   Future<void> refreshUser() async {
-    if (_user == null) return;
+    final currentUser = _user;
+    if (currentUser == null) return;
+
     try {
-      final profile = await _userService.fetchUserProfile(_user!.id);
-      if (profile != null) {
-        _user = _user!.copyWith(
-          displayName: profile.displayName,
-          avatarUrl: profile.avatarUrl,
-          role: profile.role,
-        );
-        notifyListeners();
+      final refreshedUser = await _authService.getCurrentUser();
+      if (refreshedUser == null) return;
+      _user = refreshedUser;
+      if (_user!.role == 'pending') {
+        _verifyingEmail = _user!.email;
       }
+      notifyListeners();
     } catch (e) {
-      debugPrint('Failed to refresh user profile: $e');
+      // silent
     }
   }
 
-  // ─── Fetch full profile ──────────────────────────────────────────
-  Future<void> _fetchUserProfile() async {
-    if (_user == null) return;
-    try {
-      final profile = await _userService.fetchUserProfile(_user!.id);
-      if (profile != null) {
-        final oldRole = _user!.role;
-        final newRole = profile.role;
-        if (oldRole != newRole) {
-          debugPrint('⚠️ Role change detected in _fetchUserProfile: $oldRole → $newRole for user ${_user!.email}');
-        } else {
-          debugPrint('✅ _fetchUserProfile: role unchanged ($oldRole) for user ${_user!.email}');
-        }
+  Future<bool> _fetchUserProfile() async {
+    final currentUser = _user;
+    if (currentUser == null) return false;
 
-        _user = _user!.copyWith(
-          displayName: profile.displayName,
-          avatarUrl: profile.avatarUrl,
-          role: profile.role,
-        );
-        notifyListeners();
-      }
+    try {
+      final refreshedUser = await _authService.getCurrentUser();
+      if (refreshedUser == null) return false;
+
+      _user = refreshedUser;
+      notifyListeners();
+      return true;
     } catch (e) {
-      debugPrint('Failed to fetch user profile: $e');
+      return false;
     }
   }
 
-  // ─── Setters ──────────────────────────────────────────────────────
   void _setLoading(bool loading) {
     _isLoading = loading;
     notifyListeners();
@@ -399,10 +591,13 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ─── Route resolution ────────────────────────────────────────────
   String getInitialRoute() {
     if (_user == null) return '/login';
     if (_user!.role == 'pending') return '/signup';
     return _user!.role == 'admin' ? '/admin-dashboard' : '/cashier-dashboard';
+  }
+
+  String _normalizeEmail(String email) {
+    return email.trim().toLowerCase();
   }
 }

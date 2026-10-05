@@ -2,7 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
-import '../theme/app_colors.dart'; // ✅ added missing import
+import '../theme/app_colors.dart';
 
 /// Represents a system‑wide notification for the current user.
 class SystemNotification {
@@ -14,6 +14,9 @@ class SystemNotification {
   final String iconName;   // e.g. 'userPlus', 'chat', 'command', 'userCircle'
   final String colorName;  // e.g. 'success', 'info', 'warning', 'primary'
   final bool isRead;
+  final String? entityType; // e.g. 'product', 'variant'
+  final String? entityId;   // ID of the entity
+  final Map<String, dynamic>? metadata; // additional context
 
   SystemNotification({
     required this.id,
@@ -24,6 +27,9 @@ class SystemNotification {
     required this.iconName,
     required this.colorName,
     this.isRead = false,
+    this.entityType,
+    this.entityId,
+    this.metadata,
   });
 
   factory SystemNotification.fromJson(Map<String, dynamic> json) {
@@ -36,6 +42,9 @@ class SystemNotification {
       iconName: json['icon'] as String? ?? 'bell',
       colorName: json['color'] as String? ?? 'primary',
       isRead: json['is_read'] as bool? ?? false,
+      entityType: json['entity_type'] as String?,
+      entityId: json['entity_id'] as String?,
+      metadata: json['metadata'] as Map<String, dynamic>?,
     );
   }
 
@@ -48,6 +57,9 @@ class SystemNotification {
     'icon': iconName,
     'color': colorName,
     'is_read': isRead,
+    'entity_type': entityType,
+    'entity_id': entityId,
+    'metadata': metadata,
   };
 
   // ─── Computed ──────────────────────────────────────────────────────
@@ -63,6 +75,12 @@ class SystemNotification {
         return PhosphorIcons.command;
       case 'userCircle':
         return PhosphorIcons.userCircle;
+      case 'warning':
+        return PhosphorIcons.warning;
+      case 'x_circle':
+        return PhosphorIcons.xCircle;
+      case 'check_circle':
+        return PhosphorIcons.checkCircle;
       case 'bell':
       default:
         return PhosphorIcons.bell;
@@ -78,6 +96,8 @@ class SystemNotification {
         return AppColors.info;
       case 'warning':
         return AppColors.warning;
+      case 'error':
+        return AppColors.error;
       case 'primary':
       default:
         return AppColors.primary;
@@ -107,6 +127,9 @@ class SystemNotification {
     String? iconName,
     String? colorName,
     bool? isRead,
+    String? entityType,
+    String? entityId,
+    Map<String, dynamic>? metadata,
   }) {
     return SystemNotification(
       id: id ?? this.id,
@@ -117,6 +140,9 @@ class SystemNotification {
       iconName: iconName ?? this.iconName,
       colorName: colorName ?? this.colorName,
       isRead: isRead ?? this.isRead,
+      entityType: entityType ?? this.entityType,
+      entityId: entityId ?? this.entityId,
+      metadata: metadata ?? this.metadata,
     );
   }
 }

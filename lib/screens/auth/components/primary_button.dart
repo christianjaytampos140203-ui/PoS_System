@@ -1,7 +1,6 @@
 // lib/screens/auth/components/primary_button.dart
 import 'package:flutter/material.dart';
-import '../../../theme/app_colors.dart';
-import '../../../theme/app_dimensions.dart';
+import 'package:retail_pos/screens/responsive/responsive_widgets.dart';
 import '../../../theme/app_typography.dart';
 
 class PrimaryButton extends StatefulWidget {
@@ -9,6 +8,7 @@ class PrimaryButton extends StatefulWidget {
   final bool isLoading;
   final String label;
   final bool isFullWidth;
+  final double? height;
 
   const PrimaryButton({
     super.key,
@@ -16,6 +16,7 @@ class PrimaryButton extends StatefulWidget {
     this.isLoading = false,
     required this.label,
     this.isFullWidth = true,
+    this.height,
   });
 
   @override
@@ -31,6 +32,26 @@ class _PrimaryButtonState extends State<PrimaryButton> {
     final bool isDisabled = widget.onPressed == null || widget.isLoading;
     final ThemeData theme = Theme.of(context);
 
+    final double buttonHeight = widget.height ?? ResponsiveValue<double>(
+      smallMobile: 48,
+      largeMobile: 50,
+      tablet: 54,
+      smallDesktop: 54,
+      desktop: 54,
+      ultraWide: 56,
+    ).resolve(context);
+
+    final double borderRadius = ResponsiveValue<double>(
+      smallMobile: 12,
+      largeMobile: 14,
+      tablet: 16,
+      smallDesktop: 16,
+      desktop: 16,
+      ultraWide: 18,
+    ).resolve(context);
+
+    final double scale = _isPressed ? 0.98 : (_isHovered && !isDisabled ? 1.01 : 1.0);
+
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
@@ -38,59 +59,66 @@ class _PrimaryButtonState extends State<PrimaryButton> {
         onTapDown: (_) => setState(() => _isPressed = true),
         onTapUp: (_) => setState(() => _isPressed = false),
         onTapCancel: () => setState(() => _isPressed = false),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
-          height: 54, // Consider making this theme‑driven if needed.
-          width: widget.isFullWidth ? double.infinity : null,
-          decoration: BoxDecoration(
-            gradient: isDisabled
-                ? LinearGradient(
-                    colors: [
-                      AppColors.textMuted.withValues(alpha: 0.3),
-                      AppColors.textMuted.withValues(alpha: 0.1),
-                    ],
-                  )
-                : LinearGradient(
-                    colors: _isPressed
-                        ? [AppColors.primaryDark, AppColors.primary]
-                        : [AppColors.primary, AppColors.primaryLight],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-            borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-            boxShadow: _isHovered && !isDisabled && !_isPressed
-                ? [
-                    BoxShadow(
-                      color: theme.colorScheme.primary.withValues(alpha: 0.35),
-                      blurRadius: 16,
-                      offset: const Offset(0, 8),
+        child: AnimatedScale(
+          scale: scale,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 250),
+            height: buttonHeight,
+            width: widget.isFullWidth ? double.infinity : null,
+            decoration: BoxDecoration(
+              gradient: isDisabled
+                  ? LinearGradient(
+                      colors: [
+                        theme.colorScheme.onSurface.withValues(alpha: 0.1),
+                        theme.colorScheme.onSurface.withValues(alpha: 0.05),
+                      ],
+                    )
+                  : LinearGradient(
+                      colors: _isPressed
+                          ? [theme.colorScheme.primary, theme.colorScheme.secondary]
+                          : [theme.colorScheme.primary, theme.colorScheme.primary.withValues(alpha: 0.8)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
                     ),
-                  ]
-                : null,
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: widget.onPressed,
-              borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-              highlightColor: Colors.transparent,
-              splashColor: Colors.white.withValues(alpha: 0.15),
-              child: Center(
-                child: widget.isLoading
-                    ? SizedBox(
-                        height: 26,
-                        width: 26,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.8,
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            isDisabled ? AppColors.textMuted : Colors.white,
+              borderRadius: BorderRadius.circular(borderRadius),
+              boxShadow: _isHovered && !isDisabled && !_isPressed
+                  ? [
+                      BoxShadow(
+                        color: theme.colorScheme.primary.withValues(alpha: 0.35),
+                        blurRadius: 20,
+                        offset: const Offset(0, 10),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: widget.onPressed,
+                borderRadius: BorderRadius.circular(borderRadius),
+                highlightColor: Colors.transparent,
+                splashColor: Colors.white.withValues(alpha: 0.15),
+                child: Center(
+                  child: widget.isLoading
+                      ? SizedBox(
+                          height: 24,
+                          width: 24,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.8,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              isDisabled ? theme.colorScheme.onSurface : Colors.white,
+                            ),
+                          ),
+                        )
+                      : Text(
+                          widget.label,
+                          style: AppTypography.buttonText.copyWith(
+                            color: Colors.white,
                           ),
                         ),
-                      )
-                    : Text(
-                        widget.label,
-                        style: AppTypography.buttonText,
-                      ),
+                ),
               ),
             ),
           ),

@@ -1,79 +1,145 @@
 import 'dart:ui';
+
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'package:retail_pos/providers/cart_provider.dart';
 import 'package:retail_pos/providers/sales_provider.dart';
 import 'package:retail_pos/providers/search_provider.dart';
-import 'package:retail_pos/screens/cashier/cashier_dashboard.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:provider/provider.dart';
 
 import 'providers/auth_provider.dart';
 import 'providers/product_provider.dart';
 import 'providers/category_provider.dart';
 import 'providers/supplier_provider.dart';
 import 'providers/notification_provider.dart';
-// ❌ Remove: import 'providers/system_notification_provider.dart';
+import 'providers/dashboard_provider.dart';
+import 'providers/held_order_provider.dart';
+
 import 'services/notification_service_locator.dart';
-import 'services/notification_stream_service.dart';  // ✅ new
+import 'services/notification_stream_service.dart';
+
 import 'screens/auth/login_screen.dart';
 import 'screens/auth/sign_up_screen.dart';
 import 'screens/splash_screen.dart';
 import 'screens/admin/admin_dashboard.dart';
+import 'screens/cashier/cashier_dashboard.dart';
+
 import 'theme/app_theme.dart';
 
-void main() async {
+// -----------------------------------------------------------------------------
+// Supabase client configuration
+// -----------------------------------------------------------------------------
+
+const String _supabaseUrl = String.fromEnvironment(
+  'SUPABASE_URL',
+  defaultValue: 'https://ckozqswwuobaaiuiolai.supabase.co',
+);
+
+const String _supabasePublishableKey = String.fromEnvironment(
+  'SUPABASE_PUBLISHABLE_KEY',
+  defaultValue: 'sb_publishable_iyh8Fw9iwaKUwDSZWNLUwQ_jB0nF8pV',
+);
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // ─── Global error handling ──────────────────────────────────────────
-  // Catches Flutter framework errors (widget tree, rendering, etc.)
   FlutterError.onError = (FlutterErrorDetails details) {
-    debugPrint('🔥 Flutter error: ${details.exception}');
-    debugPrint('📚 Stack trace: ${details.stack}');
-    // You could also send to a logging service here.
+    FlutterError.presentError(details);
+    // Error presentation is kept; no debugPrint used here.
   };
 
-  // Catches platform-level errors (e.g., async errors, unhandled exceptions)
-  PlatformDispatcher.instance.onError = (error, stack) {
-    debugPrint('🔥 Platform error: $error');
-    debugPrint('📚 Stack trace: $stack');
-    return true; // Return true to indicate the error was handled.
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    // Silent error handling; return true to prevent default behavior.
+    return true;
   };
 
   try {
     await Supabase.initialize(
-      url: 'https://ckozqswwuobaaiuiolai.supabase.co',
-      publishableKey: 'sb_publishable_iyh8Fw9iwaKUwDSZWNLUwQ_jB0nF8pV',
+      url: _supabaseUrl,
+      publishableKey: _supabasePublishableKey,
+      authOptions: const FlutterAuthClientOptions(
+        authFlowType: AuthFlowType.pkce,
+      ),
     );
-    debugPrint('✅ Supabase initialized');
-
-    final uri = Uri.base;
-    final hash = uri.fragment;
-    if (hash.contains('access_token') || hash.contains('refresh_token')) {
-      debugPrint('🔑 Magic link detected, recovering session...');
-      try {
-        await Supabase.instance.client.auth.recoverSession(hash);
-        final session = Supabase.instance.client.auth.currentSession;
-        if (session != null) {
-          debugPrint('✅ Session restored: ${session.user.email}');
-        } else {
-          debugPrint('⚠️ Session recovery succeeded but no session?');
-        }
-      } catch (e) {
-        debugPrint('❌ Session recovery error: $e');
-      }
-    } else {
-      if (hash.isNotEmpty) {
-        debugPrint('ℹ️ URL hash present but no access/refresh token: $hash');
-      } else {
-        debugPrint('ℹ️ No magic link hash detected');
-      }
-    }
-  } catch (e, stackTrace) {
-    debugPrint('❌ Supabase init failed: $e');
-    debugPrint(stackTrace.toString());
+  } catch (error) {
+    runApp(SupabaseInitializationErrorApp(error: error.toString()));
+    return;
   }
 
   runApp(const MyApp());
+}
+
+class SupabaseInitializationErrorApp extends StatelessWidget {
+  final String error;
+  const SupabaseInitializationErrorApp({super.key, required this.error});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'Lasay Retail Store POS',
+      theme: AppTheme.lightTheme,
+      home: SupabaseInitializationErrorScreen(error: error),
+    );
+  }
+}
+
+class SupabaseInitializationErrorScreen extends StatelessWidget {
+  final String error;
+  const SupabaseInitializationErrorScreen({super.key, required this.error});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 620),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.cloud_off_rounded,
+                  size: 68,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  'Service Initialization Failed',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  error,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 24),
+                FilledButton.icon(
+                  onPressed: () {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Reload or restart the application, then try again.',
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class MyApp extends StatelessWidget {
@@ -94,8 +160,9 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => CategoryProvider()),
         ChangeNotifierProvider(create: (_) => SupplierProvider()),
         ChangeNotifierProvider(create: (_) => SalesProvider()),
-         ChangeNotifierProvider(create: (_) => SearchProvider()),
-        // ❌ REMOVED: SystemNotificationProvider
+        ChangeNotifierProvider(create: (_) => SearchProvider()),
+        ChangeNotifierProvider(create: (_) => DashboardProvider()),
+        ChangeNotifierProvider(create: (_) => HeldOrderProvider()),
       ],
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
@@ -103,8 +170,8 @@ class MyApp extends StatelessWidget {
         theme: AppTheme.lightTheme,
         home: const AppRoot(),
         routes: {
-          '/login': (context) => const LoginScreen(),
-          '/signup': (context) => const SignUpScreen(),
+          '/login': (_) => const LoginScreen(),
+          '/signup': (_) => const SignUpScreen(),
         },
       ),
     );
@@ -120,44 +187,58 @@ class AppRoot extends StatefulWidget {
 
 class _AppRootState extends State<AppRoot> {
   bool _isInitialized = false;
+  bool _initializationRunning = false;
   String? _initError;
+  String? _notificationUserId;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _checkAuthAndInitialize();
     });
   }
 
   Future<void> _checkAuthAndInitialize() async {
+    if (_initializationRunning) return;
+    _initializationRunning = true;
+    if (mounted) {
+      setState(() {
+        _isInitialized = false;
+        _initError = null;
+      });
+    }
+
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     try {
-      debugPrint('🔍 AppRoot: Checking auth...');
-      await authProvider.checkAuthStatus();
-      debugPrint('✅ AppRoot: Auth check completed. User: ${authProvider.user?.email}');
-
-      // ─── Initialize NotificationStreamService after auth ──────
-      if (authProvider.isAuthenticated && authProvider.user != null) {
-        final userId = authProvider.user!.id;
-        final notifService = NotificationStreamService();
-        notifService.init(userId);
-        NotificationServiceLocator.init(notifService);
-        debugPrint('✅ NotificationStreamService initialized');
+      final authenticated = await authProvider.checkAuthStatus();
+      if (!mounted) return;
+      await _initializeNotificationsIfNeeded(authProvider);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _initError = error.toString();
+        });
       }
-    } catch (e, stack) {
-      debugPrint('❌ AppRoot: Auth check error: $e');
-      debugPrint(stack.toString());
-      setState(() {
-        _initError = e.toString();
-      });
     } finally {
+      _initializationRunning = false;
       if (mounted) {
         setState(() {
           _isInitialized = true;
         });
       }
     }
+  }
+
+  Future<void> _initializeNotificationsIfNeeded(AuthProvider authProvider) async {
+    if (!authProvider.isAuthenticated || authProvider.user == null) return;
+    final userId = authProvider.user!.id;
+    if (_notificationUserId == userId) return;
+    final notifService = NotificationStreamService();
+    notifService.init(userId);
+    NotificationServiceLocator.init(notifService);
+    _notificationUserId = userId;
   }
 
   @override
@@ -168,10 +249,22 @@ class _AppRootState extends State<AppRoot> {
       return const SplashScreen();
     }
 
-    if (_initError != null || authProvider.errorMessage != null) {
+    if (_initError != null) {
       return _buildErrorScreen(
         context,
-        authProvider.errorMessage ?? _initError!,
+        title: 'Application Initialization Error',
+        error: _initError!,
+      );
+    }
+
+    if (authProvider.errorMessage != null &&
+        authProvider.hasSession &&
+        !authProvider.isAuthenticated) {
+      return _buildErrorScreen(
+        context,
+        title: 'Account Service Temporarily Unavailable',
+        error: authProvider.errorMessage!,
+        showLoginAction: false,
       );
     }
 
@@ -181,47 +274,89 @@ class _AppRootState extends State<AppRoot> {
 
     final user = authProvider.user!;
 
-    if (user.role == 'pending' || user.displayName == null || user.displayName!.isEmpty) {
+    if (user.role == 'pending') {
       return SignUpScreen(email: user.email);
+    }
+
+    if (_notificationUserId != user.id && !_initializationRunning) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        final currentAuthProvider = Provider.of<AuthProvider>(context, listen: false);
+        await _initializeNotificationsIfNeeded(currentAuthProvider);
+      });
     }
 
     return _buildDashboard(context, user.role);
   }
 
-  Widget _buildErrorScreen(BuildContext context, String error) {
+  Widget _buildErrorScreen(
+    BuildContext context, {
+    required String title,
+    required String error,
+    bool showLoginAction = true,
+  }) {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     return Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.error_outline, size: 64, color: Colors.red),
-              const SizedBox(height: 16),
-              Text(
-                'Something went wrong',
-                style: Theme.of(context).textTheme.headlineMedium,
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 620),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.error_outline_rounded,
+                    size: 68,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    error,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 28),
+                  FilledButton(
+                    onPressed: () {
+                      authProvider.clearError();
+                      if (mounted) {
+                        setState(() {
+                          _initError = null;
+                          _isInitialized = false;
+                        });
+                      }
+                      _checkAuthAndInitialize();
+                    },
+                    child: const Text('Try Again'),
+                  ),
+                  if (showLoginAction) ...[
+                    const SizedBox(height: 12),
+                    TextButton(
+                      onPressed: () {
+                        authProvider.clearError();
+                        if (mounted) {
+                          setState(() {
+                            _initError = null;
+                            _isInitialized = true;
+                          });
+                        }
+                      },
+                      child: const Text('Return to Login'),
+                    ),
+                  ],
+                ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                error,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 24),
-              ElevatedButton(
-                onPressed: () {
-                  authProvider.clearError();
-                  setState(() {
-                    _initError = null;
-                    _isInitialized = false;
-                  });
-                  _checkAuthAndInitialize();
-                },
-                child: const Text('Retry'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -229,6 +364,13 @@ class _AppRootState extends State<AppRoot> {
   }
 
   Widget _buildDashboard(BuildContext context, String role) {
-    return role == 'admin' ? const AdminDashboard() : const CashierDashboard();
+    switch (role) {
+      case 'admin':
+        return const AdminDashboard();
+      case 'cashier':
+        return const CashierDashboard();
+      default:
+        return const LoginScreen();
+    }
   }
 }

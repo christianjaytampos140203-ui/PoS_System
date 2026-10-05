@@ -4,36 +4,32 @@ import 'dart:html' as html;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+
+// Project imports
 import 'package:retail_pos/screens/admin/search_result_page.dart';
 import 'package:retail_pos/screens/admin/widgets/notification_bell.dart';
-
-// Theme
-import '../../theme/app_colors.dart';
-import '../../theme/app_typography.dart';
-import '../../theme/app_dimensions.dart';
-
-// Providers
-import '../../providers/auth_provider.dart';
-import '../../providers/notification_provider.dart';
-import '../../providers/search_provider.dart';
-
-// Services
-import '../../services/notification_stream_service.dart';
-import '../../services/status_service.dart';
-import '../../services/stock_movement_service.dart';
-
-// Widgets
-import '../../widgets/global_search_bar.dart';
+import 'package:retail_pos/screens/responsive/responsive_breakpoints.dart';
+import 'package:retail_pos/screens/responsive/responsive_widgets.dart';
+import 'package:retail_pos/theme/app_colors.dart';
+import 'package:retail_pos/theme/app_typography.dart';
+import 'package:retail_pos/theme/app_dimensions.dart';
+import 'package:retail_pos/providers/auth_provider.dart';
+import 'package:retail_pos/providers/notification_provider.dart';
+import 'package:retail_pos/providers/search_provider.dart';
+import 'package:retail_pos/services/notification_stream_service.dart';
+import 'package:retail_pos/services/status_service.dart';
+import 'package:retail_pos/services/stock_movement_service.dart';
+import 'package:retail_pos/widgets/global_search_bar.dart';
 
 // Tabs
-import 'tabs/overview_tab.dart';
-import 'tabs/products_tab.dart';
-import 'tabs/categories_tab.dart';
-import 'tabs/supplier_tab.dart';
-import 'tabs/stock_movement_tab.dart';
-import 'tabs/sales_tab.dart';
-import 'tabs/users_tab.dart';
-import 'tabs/cashier_status_tab.dart';
+import 'tabs/OVERVIEW/overview_tab.dart';
+import 'tabs/PRODUCT/products_tab.dart';
+import 'tabs/CATEGORIES/categories_tab.dart';
+import 'tabs/SUPPLIERS/supplier_tab.dart';
+import 'tabs/STOCK_MOVEMENT/stock_movement_tab.dart';
+import 'tabs/SALES/sales_tab.dart';
+import 'tabs/USER/users_tab.dart';
+import 'tabs/CASHIER_STATUS/cashier_status_tab.dart';
 
 class AdminDashboard extends StatefulWidget {
   const AdminDashboard({super.key});
@@ -42,24 +38,26 @@ class AdminDashboard extends StatefulWidget {
   State<AdminDashboard> createState() => _AdminDashboardState();
 }
 
-class _AdminDashboardState extends State<AdminDashboard> {
+class _AdminDashboardState extends State<AdminDashboard>
+    with WidgetsBindingObserver {
   int _selectedIndex = 0;
   final NotificationStreamService _notifService = NotificationStreamService();
   StreamSubscription? _popStateSubscription;
 
-  // ─── Online cashier count ────────────────────────────────────────
   int _onlineCashierCount = 0;
   Timer? _onlineTimer;
   final StatusService _statusService = StatusService();
 
-  // ─── Tab keys ──────────────────────────────────────────────────────
-  final GlobalKey<StockMovementsTabState> _stockTabKey = GlobalKey<StockMovementsTabState>();
-  final GlobalKey<ProductsTabState> _productsTabKey = GlobalKey<ProductsTabState>(); // NEW
+  final GlobalKey<StockMovementsTabState> _stockTabKey =
+      GlobalKey<StockMovementsTabState>();
+  final GlobalKey<ProductsTabState> _productsTabKey =
+      GlobalKey<ProductsTabState>();
 
-  // ─── Tabs ──────────────────────────────────────────────────────
+  bool _isSidebarCollapsed = false;
+
   late final List<Widget> _tabs = [
     const OverviewTab(),
-    ProductsTab(key: _productsTabKey), // UPDATED: added key
+    ProductsTab(key: _productsTabKey),
     const CategoriesTab(),
     const SuppliersTab(),
     StockMovementsTab(key: _stockTabKey),
@@ -68,19 +66,68 @@ class _AdminDashboardState extends State<AdminDashboard> {
     const CashierStatusTab(),
   ];
 
-  // ─── Navigation items data ──────────────────────────────────────
+  // Navigation items with a 'section' property for grouping
   final List<Map<String, dynamic>> _navItems = const [
-    {'icon': PhosphorIcons.house, 'selectedIcon': PhosphorIconsFill.house, 'label': 'Overview', 'index': 0},
-    {'icon': PhosphorIcons.package, 'selectedIcon': PhosphorIconsFill.package, 'label': 'Products', 'index': 1},
-    {'icon': PhosphorIcons.folder, 'selectedIcon': PhosphorIconsFill.folder, 'label': 'Categories', 'index': 2},
-    {'icon': PhosphorIcons.truck, 'selectedIcon': PhosphorIconsFill.truck, 'label': 'Suppliers', 'index': 3},
-    {'icon': PhosphorIcons.clock, 'selectedIcon': PhosphorIconsFill.clock, 'label': 'Stock', 'index': 4, 'badgeKey': 'Stock'},
-    {'icon': PhosphorIcons.receipt, 'selectedIcon': PhosphorIconsFill.receipt, 'label': 'Sales', 'index': 5, 'badgeKey': 'Sales'},
-    {'icon': PhosphorIcons.users, 'selectedIcon': PhosphorIconsFill.users, 'label': 'Users', 'index': 6},
-    {'icon': PhosphorIcons.userList, 'selectedIcon': PhosphorIconsFill.userList, 'label': 'Cashiers', 'index': 7},
+    {
+      'icon': PhosphorIcons.house,
+      'selectedIcon': PhosphorIconsFill.house,
+      'label': 'Overview',
+      'index': 0,
+      'section': 'main'
+    },
+    {
+      'icon': PhosphorIcons.package,
+      'selectedIcon': PhosphorIconsFill.package,
+      'label': 'Products',
+      'index': 1,
+      'section': 'main'
+    },
+    {
+      'icon': PhosphorIcons.folder,
+      'selectedIcon': PhosphorIconsFill.folder,
+      'label': 'Categories',
+      'index': 2,
+      'section': 'main'
+    },
+    {
+      'icon': PhosphorIcons.truck,
+      'selectedIcon': PhosphorIconsFill.truck,
+      'label': 'Suppliers',
+      'index': 3,
+      'section': 'main'
+    },
+    {
+      'icon': PhosphorIcons.clock,
+      'selectedIcon': PhosphorIconsFill.clock,
+      'label': 'Stock',
+      'index': 4,
+      'badgeKey': 'Stock',
+      'section': 'main'
+    },
+    {
+      'icon': PhosphorIcons.receipt,
+      'selectedIcon': PhosphorIconsFill.receipt,
+      'label': 'Sales',
+      'index': 5,
+      'badgeKey': 'Sales',
+      'section': 'main'
+    },
+    {
+      'icon': PhosphorIcons.users,
+      'selectedIcon': PhosphorIconsFill.users,
+      'label': 'Users',
+      'index': 6,
+      'section': 'account'
+    },
+    {
+      'icon': PhosphorIcons.userList,
+      'selectedIcon': PhosphorIconsFill.userList,
+      'label': 'Cashiers',
+      'index': 7,
+      'section': 'account'
+    },
   ];
 
-  // ─── URL Routing ──────────────────────────────────────────────────────
   final Map<int, String> _tabPaths = {
     0: 'overview',
     1: 'products',
@@ -91,12 +138,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
     6: 'users',
     7: 'cashiers',
   };
-
-  // Breakpoints – kept at 800 and 1200 to avoid layout changes.
-  // Consider aligning with AppDimensions.breakpointTablet (900) and
-  // AppDimensions.breakpointDesktop (1200) in a future release.
-  static const double _mobileBreakpoint = 800;
-  static const double _tabletBreakpoint = 1200;
 
   int _getTabIndexFromPath(String? path) {
     if (path == null || path.isEmpty || path == '/') return 0;
@@ -119,17 +160,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
     if (newIndex != _selectedIndex) {
       setState(() {
         _selectedIndex = newIndex;
-        if (_selectedIndex == 4) {
-          _stockTabKey.currentState?.onTabSelected();
-        }
-        if (_selectedIndex == 1) {
-          _productsTabKey.currentState?.refreshProducts(); // NEW
-        }
+        _onTabSelected();
       });
     }
   }
 
-  // ─── Online cashier update ──────────────────────────────────────
   Future<void> _updateOnlineCashiers() async {
     try {
       final statuses = await _statusService.fetchCashierStatus();
@@ -140,22 +175,20 @@ class _AdminDashboardState extends State<AdminDashboard> {
         });
       }
     } catch (e) {
-      debugPrint('⚠️ Failed to fetch online cashiers: $e');
+      // silent
     }
   }
 
-  // ─── Refresh stock badge ──────────────────────────────────────────
   Future<void> _refreshStockBadge() async {
     try {
       final notificationProvider = context.read<NotificationProvider>();
       final movementService = StockMovementService(notificationProvider);
       await movementService.refreshBadgeForCurrentUser();
     } catch (e) {
-      debugPrint('⚠️ Failed to refresh stock badge: $e');
+      // silent
     }
   }
 
-  // ─── Search navigation ──────────────────────────────────────────
   void _navigateToSearchResults() {
     final query = context.read<SearchProvider>().query;
     if (query.isNotEmpty) {
@@ -173,6 +206,9 @@ class _AdminDashboardState extends State<AdminDashboard> {
       context: context,
       builder: (_) => AlertDialog(
         contentPadding: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
+        ),
         content: Container(
           padding: const EdgeInsets.all(AppDimensions.md),
           child: Column(
@@ -194,6 +230,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _selectedIndex = _getTabIndexFromPath(html.window.location.pathname);
     _popStateSubscription = html.window.onPopState.listen(_onPopState);
 
@@ -204,7 +241,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
           _notifService.init(userId);
         }
       } catch (e) {
-        debugPrint('⚠️ Failed to init notification service: $e');
+        // silent
       }
 
       _updateOnlineCashiers();
@@ -212,82 +249,29 @@ class _AdminDashboardState extends State<AdminDashboard> {
         _updateOnlineCashiers();
       });
 
-      // ─── FIX: Update timestamp BEFORE refreshing badge ──────────
-      // This ensures that when the user refreshes the page while on the Stock tab,
-      // the badge is properly reset to 0 because the timestamp is updated first.
-      if (_selectedIndex == 4) {
-        _stockTabKey.currentState?.onTabSelected();
-      }
-
-      // Refresh products if the Products tab is the initial tab
-      if (_selectedIndex == 1) {
-        _productsTabKey.currentState?.refreshProducts(); // NEW
-      }
-
-      // Now refresh the badge using the updated timestamp.
+      _onTabSelected();
       _refreshStockBadge();
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _popStateSubscription?.cancel();
     _notifService.dispose();
     _onlineTimer?.cancel();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isMobile = screenWidth < _mobileBreakpoint;
-    final isTablet = screenWidth >= _mobileBreakpoint && screenWidth < _tabletBreakpoint;
-
-    return Scaffold(
-      backgroundColor: AppColors.primaryDark,
-      appBar: PreferredSize(
-        preferredSize: Size.fromHeight(isMobile ? 56 : AppDimensions.appBarHeight),
-        child: _AppBar(
-          isMobile: isMobile,
-          authProvider: context.read<AuthProvider>(),
-          notificationProvider: context.watch<NotificationProvider>(),
-          notifService: _notifService,
-          onlineCashierCount: _onlineCashierCount,
-          onSearchTap: () => _showMobileSearchDialog(context),
-          onNavigateToSearchResults: _navigateToSearchResults,
-        ),
-      ),
-      body: Row(
-        children: [
-          if (!isMobile)
-            _Sidebar(
-              selectedIndex: _selectedIndex,
-              navItems: _navItems,
-              onItemTap: _onNavItemTap,
-              authProvider: context.read<AuthProvider>(),
-              notificationProvider: context.watch<NotificationProvider>(),
-              isTablet: isTablet,
-            ),
-          Expanded(
-            child: _ContentArea(
-              selectedIndex: _selectedIndex,
-              tabs: _tabs,
-              isMobile: isMobile,
-            ),
-          ),
-        ],
-      ),
-      drawer: isMobile ? _MobileDrawer(
-        selectedIndex: _selectedIndex,
-        navItems: _navItems,
-        onItemTap: _onNavItemTap,
-        authProvider: context.read<AuthProvider>(),
-        notificationProvider: context.watch<NotificationProvider>(),
-      ) : null,
-    );
+  void _onTabSelected() {
+    if (_selectedIndex == 4) {
+      _stockTabKey.currentState?.onTabSelected();
+    }
+    if (_selectedIndex == 1) {
+      _productsTabKey.currentState?.refreshProducts();
+    }
   }
 
-  // ─── Navigation item tap handler ────────────────────────────────
   void _onNavItemTap(int index, String? badgeKey) {
     if (badgeKey != null) {
       context.read<NotificationProvider>().reset(badgeKey);
@@ -295,86 +279,276 @@ class _AdminDashboardState extends State<AdminDashboard> {
     setState(() {
       _selectedIndex = index;
       _updateUrl(index);
-      if (_selectedIndex == 4) {
-        _stockTabKey.currentState?.onTabSelected();
-      }
-      if (_selectedIndex == 1) {
-        _productsTabKey.currentState?.refreshProducts(); // NEW
-      }
+      _onTabSelected();
     });
+  }
+
+  void _toggleSidebar() {
+    setState(() {
+      _isSidebarCollapsed = !_isSidebarCollapsed;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screenType = ResponsiveBreakpoints.getScreenType(context);
+    final isMobile = screenType == ScreenType.smallMobile ||
+        screenType == ScreenType.largeMobile;
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: isMobile ? _buildMobileAppBar() : null,
+      body: isMobile
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+              child: IndexedStack(
+                index: _selectedIndex,
+                children: _tabs,
+              ),
+            )
+          : Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 0, 0),
+                    child: _Sidebar(
+                      selectedIndex: _selectedIndex,
+                      navItems: _navItems,
+                      onItemTap: _onNavItemTap,
+                      authProvider: context.read<AuthProvider>(),
+                      notificationProvider:
+                          context.watch<NotificationProvider>(),
+                      screenType: screenType,
+                      isCollapsed: _isSidebarCollapsed,
+                      onToggle: _toggleSidebar,
+                    ),
+                  ),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                      child: Column(
+                        children: [
+                          _DashboardHeader(
+                            onNavigateToSearchResults:
+                                _navigateToSearchResults,
+                            onlineCashierCount: _onlineCashierCount,
+                            notifService: _notifService,
+                          ),
+                          const SizedBox(height: 12),
+                          Expanded(
+                            child: IndexedStack(
+                              index: _selectedIndex,
+                              children: _tabs,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+      bottomNavigationBar: isMobile
+          ? _MobileBottomNav(
+              selectedIndex: _selectedIndex,
+              navItems: _navItems,
+              onItemTap: _onNavItemTap,
+              notificationProvider: context.watch<NotificationProvider>(),
+            )
+          : null,
+    );
+  }
+
+  PreferredSizeWidget _buildMobileAppBar() {
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(56),
+      child: _AppBar(
+        authProvider: context.read<AuthProvider>(),
+        notificationProvider: context.watch<NotificationProvider>(),
+        notifService: _notifService,
+        onlineCashierCount: _onlineCashierCount,
+        onSearchTap: () => _showMobileSearchDialog(context),
+      ),
+    );
   }
 }
 
-// ─── App Bar ──────────────────────────────────────────────────────────
+// ─── Desktop Header ──────────────────────────────────────────────────
+class _DashboardHeader extends StatelessWidget {
+  final VoidCallback onNavigateToSearchResults;
+  final int onlineCashierCount;
+  final NotificationStreamService notifService;
+
+  const _DashboardHeader({
+    required this.onNavigateToSearchResults,
+    required this.onlineCashierCount,
+    required this.notifService,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final authProvider = context.watch<AuthProvider>();
+    final user = authProvider.user;
+    final displayName = user?.displayName ?? user?.email.split('@').first ?? 'Admin';
+    final email = user?.email ?? 'admin@example.com';
+    final avatarUrl = user?.avatarUrl;
+
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.surface.withValues(alpha: 0.9),
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.cardShadow.withValues(alpha: 0.06),
+            blurRadius: 12,
+            offset: const Offset(0, 2),
+            spreadRadius: -2,
+          ),
+        ],
+        border: Border.all(
+          color: AppColors.border.withValues(alpha: 0.2),
+          width: 0.5,
+        ),
+      ),
+      child: Row(
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320, minWidth: 200),
+            child: SizedBox(
+              height: 36,
+              child: GlobalSearchBar(
+                onNavigateToResults: onNavigateToSearchResults,
+              ),
+            ),
+          ),
+          const Spacer(),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              NotificationBell(
+                service: notifService,
+                isMobile: false,
+                iconColor: AppColors.textPrimary,
+                dropdownWidth: 440,
+                dropdownHeight: 560,
+              ),
+              const SizedBox(width: 6),
+              Container(
+                width: 1,
+                height: 28,
+                margin: const EdgeInsets.symmetric(horizontal: 6),
+                color: AppColors.border.withValues(alpha: 0.4),
+              ),
+              _OnlineCashierChip(
+                count: onlineCashierCount,
+                isMobile: false,
+              ),
+              const SizedBox(width: 10),
+              Tooltip(
+                message: '$displayName\n$email',
+                preferBelow: false,
+                verticalOffset: 20,
+                decoration: BoxDecoration(
+                  color: AppColors.textPrimary,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                textStyle: AppTypography.bodySmall.copyWith(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w500,
+                ),
+                child: CircleAvatar(
+                  radius: 16,
+                  backgroundColor: AppColors.primary.withValues(alpha: 0.1),
+                  backgroundImage: (avatarUrl != null && avatarUrl.isNotEmpty)
+                      ? NetworkImage(avatarUrl)
+                      : null,
+                  child: (avatarUrl == null || avatarUrl.isEmpty)
+                      ? Text(
+                          displayName.isNotEmpty ? displayName[0].toUpperCase() : 'U',
+                          style: AppTypography.labelLarge.copyWith(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primary,
+                          ),
+                        )
+                      : null,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─── Mobile App Bar ──────────────────────────────────────────────────
 class _AppBar extends StatelessWidget {
-  final bool isMobile;
   final AuthProvider authProvider;
   final NotificationProvider notificationProvider;
   final NotificationStreamService notifService;
   final int onlineCashierCount;
   final VoidCallback onSearchTap;
-  final VoidCallback onNavigateToSearchResults;
 
   const _AppBar({
-    required this.isMobile,
     required this.authProvider,
     required this.notificationProvider,
     required this.notifService,
     required this.onlineCashierCount,
     required this.onSearchTap,
-    required this.onNavigateToSearchResults,
   });
 
   @override
   Widget build(BuildContext context) {
     return AppBar(
-      backgroundColor: AppColors.primaryDark,
+      backgroundColor: AppColors.surface,
       elevation: 0,
+      scrolledUnderElevation: 0,
       titleSpacing: 0,
-      leading: isMobile
-          ? Builder(
-              builder: (context) => IconButton(
-                icon: const Icon(Icons.menu, color: AppColors.textLight),
-                onPressed: () => Scaffold.of(context).openDrawer(),
-                tooltip: 'Open navigation menu',
-              ),
-            )
-          : null,
-      title: isMobile
-          ? null
-          : Container(
-              constraints: const BoxConstraints(maxWidth: 600),
-              child: GlobalSearchBar(
-                onNavigateToResults: onNavigateToSearchResults,
-              ),
-            ),
-      centerTitle: true,
+      toolbarHeight: 56,
+      leading: Builder(
+        builder: (context) => IconButton(
+          icon: const Icon(Icons.menu_rounded, color: AppColors.textPrimary),
+          onPressed: () => Scaffold.of(context).openDrawer(),
+          tooltip: 'Open navigation menu',
+        ),
+      ),
+      title: const SizedBox.shrink(),
       actions: [
-        if (isMobile)
-          IconButton(
-            icon: const Icon(Icons.search, color: AppColors.textLight),
-            onPressed: onSearchTap,
-            tooltip: 'Search',
-          ),
+        IconButton(
+          icon: const Icon(Icons.search_rounded, color: AppColors.textPrimary),
+          onPressed: onSearchTap,
+          tooltip: 'Search',
+        ),
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 4.0),
+          padding: const EdgeInsets.symmetric(vertical: 6.0, horizontal: 4.0),
           child: _OnlineCashierChip(
             count: onlineCashierCount,
-            isMobile: isMobile,
+            isMobile: true,
           ),
         ),
-        const SizedBox(width: AppDimensions.sm),
         Padding(
           padding: const EdgeInsets.only(right: AppDimensions.md),
           child: NotificationBell(
             service: notifService,
-            isMobile: isMobile,
-            iconColor: AppColors.textLight,
-            dropdownWidth: 480,
+            isMobile: true,
+            iconColor: AppColors.textPrimary,
+            dropdownWidth: 320,
             dropdownHeight: 560,
           ),
         ),
       ],
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(0),
+        child: Container(
+          height: 1,
+          color: AppColors.border.withValues(alpha: 0.2),
+        ),
+      ),
     );
   }
 }
@@ -388,72 +562,134 @@ class _OnlineCashierChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final double chipWidth = isMobile ? 50 : 80;
-    return SizedBox(
-      width: chipWidth,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppDimensions.sm,
-          vertical: AppDimensions.xs,
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: isMobile ? 8 : 10,
+        vertical: isMobile ? 4 : 5,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceVariant.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(
+          color: AppColors.border.withValues(alpha: 0.2),
+          width: 0.5,
         ),
-        decoration: BoxDecoration(
-          color: AppColors.textLight.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
-          border: Border.all(
-            color: AppColors.textLight.withValues(alpha: 0.15),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: const BoxDecoration(
-                color: AppColors.success,
-                shape: BoxShape.circle,
-              ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: AppColors.success,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.success.withValues(alpha: 0.4),
+                  blurRadius: 6,
+                  spreadRadius: 1,
+                ),
+              ],
             ),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            '$count',
+            style: AppTypography.labelMedium.copyWith(
+              fontWeight: FontWeight.w700,
+              fontSize: isMobile ? 12 : 13,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          if (!isMobile) ...[
             const SizedBox(width: 4),
             Text(
-              '$count',
-              style: AppTypography.labelMedium.copyWith(
-                color: AppColors.textLight,
-                fontWeight: FontWeight.w600,
-                fontSize: isMobile ? 12 : 13,
+              'online',
+              style: AppTypography.caption.copyWith(
+                color: AppColors.textSecondary,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0.2,
               ),
-              overflow: TextOverflow.ellipsis,
-              maxLines: 1,
             ),
-            if (!isMobile) ...[
-              const SizedBox(width: 4),
-              Text(
-                'online',
-                style: AppTypography.caption.copyWith(
-                  color: AppColors.textLight.withValues(alpha: 0.7),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w400,
-                ),
-                overflow: TextOverflow.ellipsis,
-                maxLines: 1,
-              ),
-            ],
           ],
-        ),
+        ],
       ),
     );
   }
 }
 
-// ─── Sidebar ───────────────────────────────────────────────────────────
-class _Sidebar extends StatelessWidget {
+// ─── Mobile Bottom Navigation ──────────────────────────────────────
+class _MobileBottomNav extends StatelessWidget {
+  final int selectedIndex;
+  final List<Map<String, dynamic>> navItems;
+  final Function(int, String?) onItemTap;
+  final NotificationProvider notificationProvider;
+
+  const _MobileBottomNav({
+    required this.selectedIndex,
+    required this.navItems,
+    required this.onItemTap,
+    required this.notificationProvider,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return BottomNavigationBar(
+      currentIndex: selectedIndex,
+      onTap: (index) {
+        final badgeKey = navItems[index]['badgeKey'] as String?;
+        onItemTap(index, badgeKey);
+      },
+      type: BottomNavigationBarType.fixed,
+      backgroundColor: AppColors.surface,
+      selectedItemColor: AppColors.primary,
+      unselectedItemColor: AppColors.textSecondary,
+      showUnselectedLabels: true,
+      items: navItems.map((item) {
+        final badgeKey = item['badgeKey'] as String?;
+        final badgeCount = badgeKey != null
+            ? notificationProvider.getBadge(badgeKey)
+            : 0;
+        final icon = Icon(item['icon']);
+        final activeIcon = Icon(item['selectedIcon']);
+        return BottomNavigationBarItem(
+          icon: badgeCount > 0
+              ? Badge(
+                  label: Text(
+                    badgeCount > 99 ? '99+' : '$badgeCount',
+                    style: const TextStyle(fontSize: 9),
+                  ),
+                  child: icon,
+                )
+              : icon,
+          activeIcon: badgeCount > 0
+              ? Badge(
+                  label: Text(
+                    badgeCount > 99 ? '99+' : '$badgeCount',
+                    style: const TextStyle(fontSize: 9),
+                  ),
+                  child: activeIcon,
+                )
+              : activeIcon,
+          label: item['label'],
+        );
+      }).toList(),
+    );
+  }
+}
+
+// ─── Sidebar with smooth animations ────────────────────────────────
+class _Sidebar extends StatefulWidget {
   final int selectedIndex;
   final List<Map<String, dynamic>> navItems;
   final Function(int, String?) onItemTap;
   final AuthProvider authProvider;
   final NotificationProvider notificationProvider;
-  final bool isTablet;
+  final ScreenType screenType;
+  final bool isCollapsed;
+  final VoidCallback onToggle;
 
   const _Sidebar({
     required this.selectedIndex,
@@ -461,180 +697,499 @@ class _Sidebar extends StatelessWidget {
     required this.onItemTap,
     required this.authProvider,
     required this.notificationProvider,
-    required this.isTablet,
+    required this.screenType,
+    required this.isCollapsed,
+    required this.onToggle,
   });
 
   @override
+  State<_Sidebar> createState() => _SidebarState();
+}
+
+class _SidebarState extends State<_Sidebar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _widthAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      duration: const Duration(milliseconds: 350),
+      vsync: this,
+    );
+    _widthAnimation = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.fastOutSlowIn,
+    );
+    if (widget.isCollapsed) {
+      _controller.value = 1.0;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _Sidebar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isCollapsed != widget.isCollapsed) {
+      if (widget.isCollapsed) {
+        _controller.forward();
+      } else {
+        _controller.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final user = authProvider.user;
-    final email = user?.email ?? 'User';
-    final displayName = user?.displayName ?? email.split('@').first;
-    final avatarUrl = user?.avatarUrl;
+    final double expandedWidth = ResponsiveValue<double>(
+      smallMobile: 180,
+      largeMobile: 190,
+      tablet: 200,
+      smallDesktop: 210,
+      desktop: 218,
+      ultraWide: 224,
+    ).resolve(context);
+    const double collapsedWidth = 76;
 
-    final double width = isTablet ? 220 : 260;
+    final mainItems = widget.navItems
+        .where((item) => item['section'] == 'main')
+        .toList();
+    final accountItems = widget.navItems
+        .where((item) => item['section'] == 'account')
+        .toList();
 
-    return Container(
-      width: width,
-      decoration: BoxDecoration(
-        color: AppColors.primaryDark,
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.cardShadow.withValues(alpha: 0.12),
-            blurRadius: 20,
-            offset: const Offset(4, 0),
-          ),
-        ],
-        borderRadius: const BorderRadius.only(
-          topRight: Radius.circular(24),
-          bottomRight: Radius.circular(24),
-        ),
-      ),
-      child: Column(
-        children: [
-          // ─── Brand Header ───────────────────────────────────────────
-          Container(
-            padding: const EdgeInsets.symmetric(
-              vertical: AppDimensions.lg,
-              horizontal: AppDimensions.md,
-            ),
-            alignment: Alignment.centerLeft,
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  child: Image.asset(
-                    'assets/images/logo.png',
-                    width: 28,
-                    height: 28,
-                    fit: BoxFit.fill,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Lasay Store',
-                  style: AppTypography.headingMedium.copyWith(
-                    color: AppColors.textLight,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(color: AppColors.textLight, thickness: 1, height: 0),
-
-          // ─── Navigation Items ──────────────────────────────────────
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              itemCount: navItems.length,
-              itemBuilder: (context, index) {
-                final item = navItems[index];
-                final isSelected = selectedIndex == item['index'];
-                final badgeKey = item['badgeKey'] as String?;
-                final badgeCount = badgeKey != null
-                    ? notificationProvider.getBadge(badgeKey)
-                    : 0;
-                return _NavItem(
-                  icon: isSelected ? item['selectedIcon'] : item['icon'],
-                  label: item['label'],
-                  isSelected: isSelected,
-                  badgeCount: badgeCount,
-                  onTap: () => onItemTap(item['index'], badgeKey),
-                );
-              },
-            ),
-          ),
-
-          // ─── User Profile ──────────────────────────────────────────
-          Container(
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(color: AppColors.textLight.withValues(alpha: 0.08)),
+    return AnimatedBuilder(
+      animation: _widthAnimation,
+      builder: (context, child) {
+        final double currentWidth = expandedWidth -
+            (expandedWidth - collapsedWidth) * _widthAnimation.value;
+        return Container(
+          width: currentWidth,
+          height: double.infinity,
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.cardShadow.withValues(alpha: 0.08),
+                blurRadius: 28,
+                offset: const Offset(0, 10),
+                spreadRadius: -4,
               ),
+            ],
+            border: Border.all(
+              color: AppColors.border.withValues(alpha: 0.25),
+              width: 1,
             ),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDimensions.md,
-              vertical: AppDimensions.sm,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SizedBox(height: AppDimensions.sm),
-                Row(
+          ),
+          child: Column(
+            children: [
+              // ─── Header ──────────────────────────────────────────────
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  widget.isCollapsed ? 0 : 14,
+                  14,
+                  widget.isCollapsed ? 0 : 10,
+                  10,
+                ),
+                child: Row(
+                  mainAxisAlignment: widget.isCollapsed
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.start,
                   children: [
-                    CircleAvatar(
-                      radius: 22,
-                      backgroundColor: AppColors.textLight.withValues(alpha: 0.15),
-                      backgroundImage: (avatarUrl != null && avatarUrl.isNotEmpty)
-                          ? NetworkImage(avatarUrl)
-                          : null,
-                      child: (avatarUrl == null || avatarUrl.isEmpty)
-                          ? Text(
-                              displayName.isNotEmpty ? displayName[0].toUpperCase() : 'U',
-                              style: AppTypography.labelLarge.copyWith(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textLight,
-                              ),
-                            )
-                          : null,
-                    ),
-                    const SizedBox(width: AppDimensions.sm),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    if (!widget.isCollapsed)
+                      Row(
                         children: [
-                          Text(
-                            displayName,
-                            style: AppTypography.bodyMedium.copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 14,
-                              color: AppColors.textLight,
+                          Container(
+                            width: 3,
+                            height: 18,
+                            margin: const EdgeInsets.only(right: 8),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [
+                                  AppColors.brandGreenLight,
+                                  AppColors.brandGreenDark
+                                ],
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                              ),
+                              borderRadius: BorderRadius.circular(4),
                             ),
                           ),
-                          Text(
-                            email,
-                            style: AppTypography.caption.copyWith(
-                              color: AppColors.textLight.withValues(alpha: 0.54),
-                              fontSize: 11,
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 200),
+                            switchInCurve: Curves.easeOut,
+                            switchOutCurve: Curves.easeIn,
+                            child: Text(
+                              'Lasay Store',
+                              key: const ValueKey('expanded'),
+                              style: AppTypography.headingMedium.copyWith(
+                                color: AppColors.textPrimary,
+                                fontSize: ResponsiveValue<double>(
+                                  smallMobile: 15,
+                                  largeMobile: 15.5,
+                                  tablet: 16,
+                                  smallDesktop: 16.5,
+                                  desktop: 17,
+                                  ultraWide: 18,
+                                ).resolve(context),
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.4,
+                              ),
                             ),
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ],
+                      )
+                    else
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 200),
+                        switchInCurve: Curves.easeOut,
+                        switchOutCurve: Curves.easeIn,
+                        child: Text(
+                          'LS',
+                          key: const ValueKey('collapsed'),
+                          style: AppTypography.headingMedium.copyWith(
+                            color: AppColors.textPrimary,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
                       ),
-                    ),
-                    IconButton(
-                      icon: Icon(
-                        PhosphorIcons.signOut,
-                        color: AppColors.textLight.withValues(alpha: 0.54),
-                        size: 18,
-                      ),
-                      onPressed: () => authProvider.logout(),
-                      tooltip: 'Logout',
-                      padding: const EdgeInsets.all(4),
-                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                    ),
                   ],
                 ),
-                const SizedBox(height: AppDimensions.xs),
+              ),
+
+              // ─── Divider ──────────────────────────────────────────────
+              Padding(
+                padding:
+                    EdgeInsets.symmetric(horizontal: widget.isCollapsed ? 12 : 16),
+                child: Divider(
+                  color: AppColors.border.withValues(alpha: 0.35),
+                  thickness: 1,
+                  height: 1,
+                ),
+              ),
+
+              // ─── Navigation Items with sections ──────────────────────
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.start,
+                  children: [
+                    ...mainItems.map((item) {
+                      final isSelected = widget.selectedIndex == item['index'];
+                      final badgeKey = item['badgeKey'] as String?;
+                      // Use Selector to only rebuild when this specific badge changes
+                      return Consumer<NotificationProvider>(
+                        builder: (context, notifProvider, child) {
+                          final badgeCount = badgeKey != null
+                              ? notifProvider.getBadge(badgeKey)
+                              : 0;
+                          return _NavItem(
+                            icon: isSelected ? item['selectedIcon'] : item['icon'],
+                            label: item['label'],
+                            isSelected: isSelected,
+                            badgeCount: badgeCount,
+                            onTap: () => widget.onItemTap(item['index'], badgeKey),
+                            screenType: widget.screenType,
+                            isCollapsed: widget.isCollapsed,
+                          );
+                        },
+                      );
+                    }).toList(),
+
+                    // Section divider (only when expanded)
+                    if (!widget.isCollapsed) ...[
+                      const SizedBox(height: 8),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Divider(
+                                color: AppColors.border.withValues(alpha: 0.4),
+                                thickness: 1,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 150),
+                              child: Text(
+                                'ACCOUNT',
+                                key: const ValueKey('account_label'),
+                                style: AppTypography.labelSmall.copyWith(
+                                  color: AppColors.textMuted,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Divider(
+                                color: AppColors.border.withValues(alpha: 0.4),
+                                thickness: 1,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                    ],
+
+                    // Account section items
+                    ...accountItems.map((item) {
+                      final isSelected = widget.selectedIndex == item['index'];
+                      final badgeKey = item['badgeKey'] as String?;
+                      return Consumer<NotificationProvider>(
+                        builder: (context, notifProvider, child) {
+                          final badgeCount = badgeKey != null
+                              ? notifProvider.getBadge(badgeKey)
+                              : 0;
+                          return _NavItem(
+                            icon:
+                                isSelected ? item['selectedIcon'] : item['icon'],
+                            label: item['label'],
+                            isSelected: isSelected,
+                            badgeCount: badgeCount,
+                            onTap: () => widget.onItemTap(item['index'], badgeKey),
+                            screenType: widget.screenType,
+                            isCollapsed: widget.isCollapsed,
+                          );
+                        },
+                      );
+                    }).toList(),
+
+                    const Spacer(),
+                  ],
+                ),
+              ),
+
+              // ─── Logout Button ──────────────────────────────────────
+              _LogoutButton(
+                isCollapsed: widget.isCollapsed,
+                onLogout: () => widget.authProvider.logout(),
+              ),
+
+              // ─── Separator ──────────────────────────────────────────
+              Padding(
+                padding:
+                    EdgeInsets.symmetric(horizontal: widget.isCollapsed ? 12 : 16),
+                child: Divider(
+                  color: AppColors.border.withValues(alpha: 0.35),
+                  thickness: 1,
+                  height: 1,
+                ),
+              ),
+
+              // ─── Collapse Toggle ────────────────────────────────────
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10, top: 4),
+                child: AnimatedScale(
+                  scale: widget.isCollapsed ? 1.0 : 1.0,
+                  duration: const Duration(milliseconds: 200),
+                  child: IconButton(
+                    icon: AnimatedRotation(
+                      turns: widget.isCollapsed ? 0.0 : 0.5,
+                      duration: const Duration(milliseconds: 300),
+                      child: Icon(
+                        widget.isCollapsed
+                            ? PhosphorIcons.caretRight
+                            : PhosphorIcons.caretLeft,
+                        size: 17,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    onPressed: widget.onToggle,
+                    tooltip: widget.isCollapsed
+                        ? 'Expand sidebar'
+                        : 'Collapse sidebar',
+                    splashRadius: 18,
+                    style: IconButton.styleFrom(
+                      backgroundColor:
+                          AppColors.surfaceVariant.withValues(alpha: 0.4),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      padding: const EdgeInsets.all(7),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ─── Enhanced Logout Button with hover animation ──────────────────
+class _LogoutButton extends StatefulWidget {
+  final bool isCollapsed;
+  final VoidCallback onLogout;
+
+  const _LogoutButton({required this.isCollapsed, required this.onLogout});
+
+  @override
+  State<_LogoutButton> createState() => _LogoutButtonState();
+}
+
+class _LogoutButtonState extends State<_LogoutButton>
+    with SingleTickerProviderStateMixin {
+  bool _isHovered = false;
+  late final AnimationController _hoverController;
+  late final Animation<double> _scaleAnimation;
+  late final Animation<double> _elevationAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _hoverController = AnimationController(
+      duration: const Duration(milliseconds: 250),
+      vsync: this,
+    );
+    _scaleAnimation = Tween<double>(begin: 1.0, end: 1.04).animate(
+      CurvedAnimation(parent: _hoverController, curve: Curves.easeOutCubic),
+    );
+    _elevationAnimation = Tween<double>(begin: 0, end: 6).animate(
+      CurvedAnimation(parent: _hoverController, curve: Curves.easeOutCubic),
+    );
+  }
+
+  @override
+  void dispose() {
+    _hoverController.dispose();
+    super.dispose();
+  }
+
+  void _handleHover(bool hovering) {
+    setState(() {
+      _isHovered = hovering;
+      if (hovering) {
+        _hoverController.forward();
+      } else {
+        _hoverController.reverse();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isCollapsed = widget.isCollapsed;
+
+    if (isCollapsed) {
+      return Tooltip(
+        message: 'Logout',
+        child: MouseRegion(
+          onEnter: (_) => _handleHover(true),
+          onExit: (_) => _handleHover(false),
+          child: IconButton(
+            icon: Icon(
+              PhosphorIcons.signOut,
+              size: 20,
+              color: _isHovered ? AppColors.error : AppColors.textSecondary,
+            ),
+            onPressed: widget.onLogout,
+            splashRadius: 18,
+            style: IconButton.styleFrom(
+              backgroundColor: _isHovered
+                  ? AppColors.error.withValues(alpha: 0.15)
+                  : AppColors.error.withValues(alpha: 0.08),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              padding: const EdgeInsets.all(8),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Expanded version with animation
+    return MouseRegion(
+      onEnter: (_) => _handleHover(true),
+      onExit: (_) => _handleHover(false),
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: widget.onLogout,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            color: _isHovered
+                ? AppColors.error.withValues(alpha: 0.12)
+                : Colors.transparent,
+            border: Border.all(
+              color: _isHovered
+                  ? AppColors.error.withValues(alpha: 0.4)
+                  : AppColors.border.withValues(alpha: 0.1),
+              width: 1,
+            ),
+            boxShadow: _isHovered
+                ? [
+                    BoxShadow(
+                      color: AppColors.error.withValues(alpha: 0.15),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Transform.scale(
+            scale: _scaleAnimation.value,
+            child: Row(
+              children: [
+                Icon(
+                  PhosphorIcons.signOut,
+                  size: 18,
+                  color: _isHovered ? AppColors.error : AppColors.textSecondary,
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  'Logout',
+                  style: AppTypography.bodyMedium.copyWith(
+                    fontWeight: _isHovered ? FontWeight.w700 : FontWeight.w600,
+                    fontSize: 13,
+                    color: _isHovered ? AppColors.error : AppColors.textSecondary,
+                    letterSpacing: -0.15,
+                  ),
+                ),
+                const Spacer(),
+                if (_isHovered)
+                  Icon(
+                    PhosphorIcons.caretRight,
+                    size: 14,
+                    color: AppColors.error,
+                  ),
               ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
 }
 
-// ─── Navigation Item (shared between sidebar and drawer) ────────────
-class _NavItem extends StatelessWidget {
+// ─── Navigation Item (iOS-like hover & animation) ──────────────────
+class _NavItem extends StatefulWidget {
   final IconData icon;
   final String label;
   final bool isSelected;
   final int badgeCount;
   final VoidCallback onTap;
+  final ScreenType screenType;
+  final bool isCollapsed;
 
   const _NavItem({
     required this.icon,
@@ -642,334 +1197,201 @@ class _NavItem extends StatelessWidget {
     required this.isSelected,
     this.badgeCount = 0,
     required this.onTap,
+    required this.screenType,
+    required this.isCollapsed,
   });
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 1),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-          child: Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDimensions.md,
-              vertical: AppDimensions.sm,
-            ),
-            decoration: BoxDecoration(
-              color: isSelected
-                  ? AppColors.textLight.withValues(alpha: 0.12)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(AppDimensions.radiusMedium),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  icon,
-                  color: isSelected ? AppColors.textLight : AppColors.textLight.withValues(alpha: 0.6),
-                  size: 20,
-                ),
-                const SizedBox(width: AppDimensions.md),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: AppTypography.bodyMedium.copyWith(
-                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                      color: isSelected ? AppColors.textLight : AppColors.textLight.withValues(alpha: 0.7),
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-                if (badgeCount > 0)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: AppColors.error,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      badgeCount > 99 ? '99+' : '$badgeCount',
-                      style: AppTypography.labelSmall.copyWith(
-                        color: AppColors.textLight,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  State<_NavItem> createState() => _NavItemState();
 }
 
-// ─── Content Area ──────────────────────────────────────────────────────
-class _ContentArea extends StatelessWidget {
-  final int selectedIndex;
-  final List<Widget> tabs;
-  final bool isMobile;
-
-  const _ContentArea({
-    required this.selectedIndex,
-    required this.tabs,
-    required this.isMobile,
-  });
+class _NavItemState extends State<_NavItem>
+    with SingleTickerProviderStateMixin {
+  bool _isHovered = false;
+  late final AnimationController _hoverController;
+  late final Animation<double> _scaleAnimation;
+  late final Animation<double> _elevationAnimation;
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.all(isMobile ? AppDimensions.sm : AppDimensions.md),
-      child: Container(
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(isMobile ? AppDimensions.radiusMedium : AppDimensions.radiusXLarge),
-          boxShadow: [
-            BoxShadow(
-              color: AppColors.cardShadow.withValues(alpha: 0.12),
-              blurRadius: 30,
-              offset: const Offset(0, 10),
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(isMobile ? AppDimensions.radiusMedium : AppDimensions.radiusXLarge),
-          child: IndexedStack(
-            index: selectedIndex,
-            children: tabs,
-          ),
-        ),
-      ),
+  void initState() {
+    super.initState();
+    _hoverController = AnimationController(
+      duration: const Duration(milliseconds: 250),
+      vsync: this,
+    );
+    _scaleAnimation = Tween<double>(begin: 1.0, end: 1.04).animate(
+      CurvedAnimation(parent: _hoverController, curve: Curves.easeOutCubic),
+    );
+    _elevationAnimation = Tween<double>(begin: 0, end: 6).animate(
+      CurvedAnimation(parent: _hoverController, curve: Curves.easeOutCubic),
     );
   }
-}
 
-// ─── Mobile Drawer ────────────────────────────────────────────────────
-class _MobileDrawer extends StatelessWidget {
-  final int selectedIndex;
-  final List<Map<String, dynamic>> navItems;
-  final Function(int, String?) onItemTap;
-  final AuthProvider authProvider;
-  final NotificationProvider notificationProvider;
+  @override
+  void dispose() {
+    _hoverController.dispose();
+    super.dispose();
+  }
 
-  const _MobileDrawer({
-    required this.selectedIndex,
-    required this.navItems,
-    required this.onItemTap,
-    required this.authProvider,
-    required this.notificationProvider,
-  });
+  void _handleHover(bool hovering) {
+    setState(() {
+      _isHovered = hovering;
+      if (hovering) {
+        _hoverController.forward();
+      } else {
+        _hoverController.reverse();
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final user = authProvider.user;
-    final email = user?.email ?? 'User';
-    final displayName = user?.displayName ?? email.split('@').first;
-    final avatarUrl = user?.avatarUrl;
+    final bool selected = widget.isSelected;
+    final Color accent = AppColors.primary;
 
-    return Drawer(
-      child: Container(
-        color: AppColors.primaryDark,
-        child: ListView(
-          padding: EdgeInsets.zero,
-          children: [
-            // ─── Brand Header ─────────────────────────────────────────
-            Container(
-              padding: const EdgeInsets.symmetric(
-                vertical: AppDimensions.lg,
-                horizontal: AppDimensions.md,
+    final double iconSize = ResponsiveValue<double>(
+      smallMobile: 18,
+      largeMobile: 19,
+      tablet: 20,
+      smallDesktop: 20.5,
+      desktop: 21,
+      ultraWide: 22,
+    ).resolve(context);
+
+    final double fontSize = ResponsiveValue<double>(
+      smallMobile: 13,
+      largeMobile: 13.5,
+      tablet: 14,
+      smallDesktop: 14,
+      desktop: 14.5,
+      ultraWide: 15,
+    ).resolve(context);
+
+    final Color textColor = selected
+        ? Colors.white
+        : _isHovered
+            ? AppColors.textPrimary
+            : AppColors.textSecondary;
+
+    final Color iconColor = selected
+        ? Colors.white
+        : _isHovered
+            ? accent
+            : AppColors.textSecondary;
+
+    final BoxDecoration? bgDecoration = selected
+        ? BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [AppColors.primary, AppColors.primaryLight],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.primary.withValues(alpha: 0.25),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
               ),
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: const BoxDecoration(
-                      gradient: AppColors.primaryGradient,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Image.asset(
-                      'assets/images/logo.png',
-                      width: 24,
-                      height: 24,
-                      fit: BoxFit.contain,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Lasay Store',
-                    style: AppTypography.headingMedium.copyWith(
-                      color: AppColors.textLight,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.3,
-                    ),
+            ],
+          )
+        : _isHovered
+            ? BoxDecoration(
+                color: AppColors.surfaceVariant.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(10),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.cardShadow.withValues(alpha: 0.15),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
                   ),
                 ],
-              ),
-            ),
-            const Divider(color: AppColors.textLight, thickness: 1, height: 0),
+              )
+            : null;
 
-            // ─── Navigation label ────────────────────────────────────
-            Padding(
-              padding: const EdgeInsets.only(
-                left: AppDimensions.md,
-                top: AppDimensions.md,
-                bottom: AppDimensions.xs,
-              ),
-              child: Text(
-                'NAVIGATION',
-                style: AppTypography.labelSmall.copyWith(
-                  color: AppColors.textLight.withValues(alpha: 0.38),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.8,
-                ),
-              ),
-            ),
-
-            // ─── Navigation Items ────────────────────────────────────
-            ...navItems.map((item) {
-              final isSelected = selectedIndex == item['index'];
-              final badgeKey = item['badgeKey'] as String?;
-              final badgeCount = badgeKey != null
-                  ? notificationProvider.getBadge(badgeKey)
-                  : 0;
-              return ListTile(
-                leading: Icon(
-                  isSelected ? item['selectedIcon'] : item['icon'],
-                  color: isSelected ? AppColors.textLight : AppColors.textLight.withValues(alpha: 0.6),
-                  size: 22,
-                ),
-                title: Text(
-                  item['label'],
-                  style: AppTypography.bodyMedium.copyWith(
-                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                    color: isSelected ? AppColors.textLight : AppColors.textLight.withValues(alpha: 0.7),
-                    fontSize: 14,
-                  ),
-                ),
-                trailing: badgeCount > 0
-                    ? Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: AppColors.error,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          badgeCount > 99 ? '99+' : '$badgeCount',
-                          style: AppTypography.labelSmall.copyWith(
-                            color: AppColors.textLight,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      )
-                    : null,
-                selected: isSelected,
-                selectedTileColor: AppColors.textLight.withValues(alpha: 0.1),
-                onTap: () {
-                  Navigator.pop(context);
-                  onItemTap(item['index'], badgeKey);
-                },
-              );
-            }).toList(),
-
-            const Divider(color: AppColors.textLight, thickness: 1, height: 16),
-
-            // ─── User Section ────────────────────────────────────────
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDimensions.md,
-                vertical: AppDimensions.sm,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'USER ACCOUNT',
-                    style: AppTypography.labelSmall.copyWith(
-                      color: AppColors.textLight.withValues(alpha: 0.38),
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.8,
+    return MouseRegion(
+      onEnter: (_) => _handleHover(true),
+      onExit: (_) => _handleHover(false),
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.isCollapsed ? 0 : 12,
+            vertical: 6,
+          ),
+          decoration: bgDecoration,
+          child: Transform.scale(
+            scale: _scaleAnimation.value,
+            child: widget.isCollapsed
+                ? Center(
+                    child: Icon(
+                      widget.icon,
+                      size: iconSize,
+                      color: iconColor,
                     ),
-                  ),
-                  const SizedBox(height: AppDimensions.sm),
-                  Row(
+                  )
+                : Row(
                     children: [
-                      CircleAvatar(
-                        radius: 24,
-                        backgroundColor: AppColors.textLight.withValues(alpha: 0.15),
-                        backgroundImage: (avatarUrl != null && avatarUrl.isNotEmpty)
-                            ? NetworkImage(avatarUrl)
-                            : null,
-                        child: (avatarUrl == null || avatarUrl.isEmpty)
-                            ? Text(
-                                displayName.isNotEmpty ? displayName[0].toUpperCase() : 'U',
-                                style: AppTypography.labelLarge.copyWith(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.textLight,
-                                ),
-                              )
-                            : null,
+                      Icon(
+                        widget.icon,
+                        size: iconSize,
+                        color: iconColor,
                       ),
-                      const SizedBox(width: AppDimensions.sm),
+                      const SizedBox(width: 14),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        child: Row(
                           children: [
-                            Text(
-                              displayName,
-                              style: AppTypography.bodyMedium.copyWith(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14,
-                                color: AppColors.textLight,
+                            Flexible(
+                              child: Text(
+                                widget.label,
+                                style: AppTypography.bodyMedium.copyWith(
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: textColor,
+                                  fontSize: fontSize,
+                                  letterSpacing: -0.15,
+                                ),
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                            Text(
-                              email,
-                              style: AppTypography.caption.copyWith(
-                                color: AppColors.textLight.withValues(alpha: 0.54),
-                                fontSize: 11,
+                            if (widget.badgeCount > 0) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                constraints: const BoxConstraints(minWidth: 20),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color:
+                                      selected ? Colors.white : AppColors.error,
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: Text(
+                                  widget.badgeCount > 99
+                                      ? '99+'
+                                      : '${widget.badgeCount}',
+                                  style: AppTypography.labelSmall.copyWith(
+                                    color: selected
+                                        ? AppColors.primary
+                                        : Colors.white,
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    height: 1.1,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
                               ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                            ],
                           ],
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: AppDimensions.sm),
-                  ListTile(
-                    leading: Icon(
-                      PhosphorIcons.signOut,
-                      color: AppColors.textLight.withValues(alpha: 0.6),
-                      size: 20,
-                    ),
-                    title: Text(
-                      'Logout',
-                      style: AppTypography.bodyMedium.copyWith(
-                        color: AppColors.textLight.withValues(alpha: 0.6),
-                        fontWeight: FontWeight.w500,
-                        fontSize: 14,
-                      ),
-                    ),
-                    onTap: () {
-                      Navigator.pop(context);
-                      authProvider.logout();
-                    },
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppDimensions.md),
-          ],
+          ),
         ),
       ),
     );

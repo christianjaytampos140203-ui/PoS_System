@@ -3,6 +3,7 @@ class CashierStatus {
   final String id;
   final String displayName;
   final String? avatarUrl;
+  final String? email;
   final DateTime? lastLogin;       // NEW: when user logged in (for duration)
   final DateTime? lastActivity;    // UPDATED: now from last_activity_at (for online status)
   final int todaySalesCount;
@@ -13,6 +14,7 @@ class CashierStatus {
     required this.id,
     required this.displayName,
     this.avatarUrl,
+    this.email,
     this.lastLogin,
     this.lastActivity,
     required this.todaySalesCount,

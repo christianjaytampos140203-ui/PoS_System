@@ -41,21 +41,16 @@ class CategoryProvider extends ChangeNotifier {
           schema: 'public',
           table: 'categories',
           callback: (payload) {
-            debugPrint('🔄 Category real‑time event: ${payload.eventType}');
             _scheduleRefresh();
           },
         )
         .subscribe((status, [error]) {
           if (error != null) {
-            debugPrint('❌ Category real‑time subscription error: $error');
-            // Retry after a delay
             Future.delayed(const Duration(seconds: 5), () {
               if (_channel != null) {
                 _channel?.subscribe();
               }
             });
-          } else {
-            debugPrint('✅ Subscribed to categories real‑time');
           }
         });
   }
@@ -69,18 +64,14 @@ class CategoryProvider extends ChangeNotifier {
   Future<void> _refreshCategories() async {
     try {
       final fresh = await _service.fetchCategories(includeArchived: _includeArchived);
-      // Compare IDs to detect actual changes
       final oldIds = _categories.map((c) => c.id).toSet();
       final newIds = fresh.map((c) => c.id).toSet();
       if (oldIds.length != newIds.length || !oldIds.containsAll(newIds)) {
         _categories = fresh;
         notifyListeners();
-        debugPrint('📬 Categories updated: ${_categories.length} total');
-      } else {
-        debugPrint('⏭️ No category changes – skipping rebuild');
       }
     } catch (e) {
-      debugPrint('Category real‑time refresh error: $e');
+      // silent
     }
   }
 
@@ -122,7 +113,7 @@ class CategoryProvider extends ChangeNotifier {
           color: 'success',
         );
       } catch (e) {
-        debugPrint('⚠️ Failed to add category notification: $e');
+        // silent
       }
     } catch (e) {
       _error = e.toString();
@@ -149,7 +140,7 @@ class CategoryProvider extends ChangeNotifier {
           color: 'info',
         );
       } catch (e) {
-        debugPrint('⚠️ Failed to add category update notification: $e');
+        // silent
       }
     } catch (e) {
       _error = e.toString();
@@ -182,7 +173,7 @@ class CategoryProvider extends ChangeNotifier {
           color: 'warning',
         );
       } catch (e) {
-        debugPrint('⚠️ Failed to add archive notification: $e');
+        // silent
       }
     } catch (e) {
       _error = e.toString();
@@ -215,7 +206,7 @@ class CategoryProvider extends ChangeNotifier {
           color: 'info',
         );
       } catch (e) {
-        debugPrint('⚠️ Failed to add unarchive notification: $e');
+        // silent
       }
     } catch (e) {
       _error = e.toString();

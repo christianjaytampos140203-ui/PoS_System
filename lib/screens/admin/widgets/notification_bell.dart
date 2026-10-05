@@ -36,6 +36,9 @@ class _NotificationBellState extends State<NotificationBell> {
   int _badgeAnimationTrigger = 0;
   int _previousUnreadCount = 0;
 
+  // ─── Hover state ──────────────────────────────────────────────────
+  bool _isHovered = false;
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<SystemNotification>>(
@@ -60,36 +63,45 @@ class _NotificationBellState extends State<NotificationBell> {
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              // ─── Animated Bell Icon ──────────────────────────────
-              Animate(
-                key: ValueKey('bell_$_bellAnimationTrigger'),
-                effects: [
-                  if (unreadCount > 0 && _bellAnimationTrigger > 0)
-                    ScaleEffect(
-                      begin: const Offset(1, 1),
-                      end: const Offset(1.25, 1.25),
-                      curve: Curves.elasticOut,
-                      duration: 600.ms,
+              // ─── Animated Bell Icon with Hover ────────────────────
+              MouseRegion(
+                onEnter: (_) => setState(() => _isHovered = true),
+                onExit: (_) => setState(() => _isHovered = false),
+                child: AnimatedScale(
+                  scale: _isHovered ? 1.1 : 1.0,
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOut,
+                  child: Animate(
+                    key: ValueKey('bell_$_bellAnimationTrigger'),
+                    effects: [
+                      if (unreadCount > 0 && _bellAnimationTrigger > 0)
+                        ScaleEffect(
+                          begin: const Offset(1, 1),
+                          end: const Offset(1.25, 1.25),
+                          curve: Curves.elasticOut,
+                          duration: 600.ms,
+                        ),
+                      if (unreadCount > 0 && _bellAnimationTrigger > 0)
+                        ShakeEffect(
+                          duration: 600.ms,
+                          curve: Curves.easeInOut,
+                          hz: 4,
+                          offset: const Offset(4, 0),
+                        ),
+                    ],
+                    child: IconButton(
+                      icon: Icon(
+                        PhosphorIcons.bell,
+                        size: widget.isMobile ? 22 : 26,
+                        color: widget.iconColor,
+                      ),
+                      onPressed: () {
+                        _showNotificationDropdown(context, notifications);
+                      },
+                      tooltip: 'Notifications',
+                      padding: const EdgeInsets.all(8.0),
                     ),
-                  if (unreadCount > 0 && _bellAnimationTrigger > 0)
-                    ShakeEffect(
-                      duration: 600.ms,
-                      curve: Curves.easeInOut,
-                      hz: 4,
-                      offset: const Offset(4, 0), // horizontal shake in pixels
-                    ),
-                ],
-                child: IconButton(
-                  icon: Icon(
-                    PhosphorIcons.bell,
-                    size: widget.isMobile ? 22 : 26,
-                    color: widget.iconColor,
                   ),
-                  onPressed: () {
-                    _showNotificationDropdown(context, notifications);
-                  },
-                  tooltip: 'Notifications',
-                  padding: const EdgeInsets.all(8.0),
                 ),
               ),
 
@@ -155,7 +167,7 @@ class _NotificationBellState extends State<NotificationBell> {
           child: _buildDropdownContent(notifications),
         ),
       ],
-      elevation: AppDimensions.elevationHigh,
+      elevation: AppDimensions.elevationMedium,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
       ),
@@ -164,7 +176,6 @@ class _NotificationBellState extends State<NotificationBell> {
   }
 
   Widget _buildDropdownContent(List<SystemNotification> notifications) {
-    // Responsive width: never exceed screen width minus padding
     final screenWidth = MediaQuery.of(context).size.width;
     final effectiveWidth = (widget.dropdownWidth > screenWidth - 32)
         ? screenWidth - 32
@@ -173,15 +184,15 @@ class _NotificationBellState extends State<NotificationBell> {
     return Animate(
       effects: [
         SlideEffect(
-          begin: const Offset(0, -0.08),
+          begin: const Offset(0, -0.05),
           end: Offset.zero,
           curve: Curves.easeOutCubic,
-          duration: 400.ms,
+          duration: 350.ms,
         ),
         FadeEffect(
           begin: 0,
           end: 1,
-          duration: 400.ms,
+          duration: 300.ms,
         ),
       ],
       child: Container(
@@ -192,16 +203,16 @@ class _NotificationBellState extends State<NotificationBell> {
           borderRadius: BorderRadius.circular(AppDimensions.radiusLarge),
           boxShadow: [
             BoxShadow(
-              color: AppColors.cardShadow.withValues(alpha: 0.08),
-              blurRadius: 30,
-              offset: const Offset(0, 10),
+              color: AppColors.cardShadow.withValues(alpha: 0.06),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
             ),
           ],
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // ─── Header ──────────────────────────────────────────────
+            // ─── Minimal Header ──────────────────────────────────────
             _buildHeader(notifications),
             // ─── List ──────────────────────────────────────────────────
             Expanded(
@@ -209,15 +220,15 @@ class _NotificationBellState extends State<NotificationBell> {
                   ? _buildEmptyState()
                   : ListView.separated(
                       padding: const EdgeInsets.symmetric(
-                        vertical: AppDimensions.xs,
-                        horizontal: AppDimensions.xs,
+                        vertical: 4,
+                        horizontal: 4,
                       ),
                       itemCount: notifications.length,
                       separatorBuilder: (_, __) => Divider(
                         color: AppColors.border.withValues(alpha: 0.3),
                         height: 1,
-                        indent: AppDimensions.md,
-                        endIndent: AppDimensions.md,
+                        indent: 12,
+                        endIndent: 12,
                       ),
                       itemBuilder: (context, index) {
                         final notif = notifications[index];
@@ -231,7 +242,7 @@ class _NotificationBellState extends State<NotificationBell> {
     );
   }
 
-  // ─── Header ──────────────────────────────────────────────────────────
+  // ─── Minimal Header ──────────────────────────────────────────────
   Widget _buildHeader(List<SystemNotification> notifications) {
     final hasUnread = notifications.where((n) => !n.isRead).isNotEmpty;
     final isMobile = MediaQuery.of(context).size.width < 600;
@@ -239,9 +250,9 @@ class _NotificationBellState extends State<NotificationBell> {
     return Container(
       padding: const EdgeInsets.fromLTRB(
         AppDimensions.md,
-        AppDimensions.md,
-        AppDimensions.md,
         AppDimensions.sm,
+        AppDimensions.md,
+        AppDimensions.xs,
       ),
       decoration: const BoxDecoration(
         border: Border(
@@ -254,61 +265,48 @@ class _NotificationBellState extends State<NotificationBell> {
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(6),
+            padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
               gradient: AppColors.primaryGradient,
               shape: BoxShape.circle,
             ),
             child: const Icon(
               PhosphorIcons.bell,
-              size: 18,
+              size: 14,
               color: Colors.white,
             ),
           ),
           const SizedBox(width: AppDimensions.sm),
-          Flexible(
-            child: Text(
-              'Notifications',
-              style: AppTypography.titleLarge.copyWith(
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-                fontSize: isMobile ? 16 : 18,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+          Text(
+            'Notifications',
+            style: AppTypography.titleMedium.copyWith(
+              fontWeight: FontWeight.w600,
+              fontSize: isMobile ? 15 : 16,
+              color: AppColors.textPrimary,
             ),
           ),
-          if (hasUnread) ...[
-            const SizedBox(width: AppDimensions.sm),
-            TextButton.icon(
+          const Spacer(),
+          if (hasUnread)
+            TextButton(
               onPressed: () => widget.service.markAllAsRead(),
-              icon: Icon(
-                PhosphorIcons.checkCircle,
-                size: isMobile ? 14 : 16,
-                color: AppColors.primary,
-              ),
-              label: Text(
-                isMobile ? 'Mark read' : 'Mark all read',
-                style: AppTypography.labelMedium.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.primary,
-                  fontSize: isMobile ? 10 : 12,
-                ),
-              ),
               style: TextButton.styleFrom(
                 foregroundColor: AppColors.primary,
-                padding: EdgeInsets.symmetric(
-                  horizontal: isMobile ? 6 : 8,
-                  vertical: isMobile ? 2 : 4,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 minimumSize: Size.zero,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
                 ),
               ),
+              child: Text(
+                isMobile ? 'Read all' : 'Mark all read',
+                style: AppTypography.labelMedium.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.primary,
+                  fontSize: isMobile ? 10 : 11,
+                ),
+              ),
             ),
-          ],
         ],
       ),
     );
@@ -319,33 +317,24 @@ class _NotificationBellState extends State<NotificationBell> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.borderLight.withValues(alpha: 0.4),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              PhosphorIcons.bellSlash,
-              size: 40,
-              color: AppColors.textMuted.withValues(alpha: 0.5),
-            ),
+          Icon(
+            PhosphorIcons.bellSlash,
+            size: 36,
+            color: AppColors.textMuted.withValues(alpha: 0.4),
           ),
-          const SizedBox(height: AppDimensions.md),
+          const SizedBox(height: AppDimensions.sm),
           Text(
-            'No notifications yet',
-            style: AppTypography.headingMedium.copyWith(
-              fontWeight: FontWeight.w600,
+            'No notifications',
+            style: AppTypography.bodyMedium.copyWith(
+              fontWeight: FontWeight.w500,
               color: AppColors.textSecondary,
-              fontSize: 16,
             ),
           ),
           const SizedBox(height: AppDimensions.xs),
           Text(
-            'We\'ll notify you when something happens.',
-            style: AppTypography.bodySmall.copyWith(
+            'We\'ll let you know when something happens.',
+            style: AppTypography.caption.copyWith(
               color: AppColors.textMuted,
-              fontSize: 13,
             ),
           ),
         ],
@@ -353,57 +342,97 @@ class _NotificationBellState extends State<NotificationBell> {
     );
   }
 
+  // ─── Helper: map notification to icon based on content ──────────
+  IconData _getIconForNotification(SystemNotification notif) {
+    // If the service already provided a specific icon (not the default bell), use it
+    if (notif.icon != PhosphorIcons.bell && notif.icon != PhosphorIconsFill.bell) {
+      return notif.icon;
+    }
+
+    // Otherwise, infer from title or message
+    final text = (notif.title + ' ' + notif.message).toLowerCase();
+
+    if (text.contains('archiv')) {
+      return PhosphorIcons.archive;
+    } else if (text.contains('restock') || text.contains('stock') && text.contains('add')) {
+      return PhosphorIcons.plusCircle;
+    } else if (text.contains('sale') || text.contains('order') || text.contains('transaction')) {
+      return PhosphorIcons.shoppingCart;
+    } else if (text.contains('return')) {
+      return PhosphorIcons.arrowCounterClockwise;
+    } else if (text.contains('adjustment') || text.contains('adjust')) {
+      return PhosphorIcons.scales;
+    } else if (text.contains('user') || text.contains('cashier')) {
+      return PhosphorIcons.user;
+    } else if (text.contains('product') || text.contains('item')) {
+      return PhosphorIcons.package;
+    } else if (text.contains('category')) {
+      return PhosphorIcons.folder;
+    } else if (text.contains('supplier')) {
+      return PhosphorIcons.truck;
+    } else if (text.contains('warning') || text.contains('alert') || text.contains('critical')) {
+      return PhosphorIcons.warning;
+    } else if (text.contains('info') || text.contains('update')) {
+      return PhosphorIcons.info;
+    } else {
+      // fallback
+      return PhosphorIcons.bell;
+    }
+  }
+
+  // ─── Minimal Notification Item ────────────────────────────────────
   Widget _buildNotificationItem(SystemNotification notif, int index) {
     final localTime = notif.createdAt.toLocal();
-    final formattedTime = DateFormat('MMM dd, h:mm a').format(localTime);
+    final formattedTime = DateFormat('MMM d, h:mm a').format(localTime);
+    final icon = _getIconForNotification(notif);
 
     return Animate(
-      delay: (50 * index).ms,
+      delay: (30 * index).ms,
       effects: [
         SlideEffect(
-          begin: const Offset(-0.08, 0),
+          begin: const Offset(-0.03, 0),
           end: Offset.zero,
           curve: Curves.easeOutCubic,
-          duration: 350.ms,
+          duration: 300.ms,
         ),
         FadeEffect(
           begin: 0,
           end: 1,
-          duration: 300.ms,
+          duration: 250.ms,
         ),
       ],
       child: InkWell(
         onTap: () => widget.service.markAsRead(notif.id),
-        splashColor: AppColors.primary.withValues(alpha: 0.05),
+        splashColor: AppColors.primary.withValues(alpha: 0.04),
         highlightColor: Colors.transparent,
         child: Container(
           padding: const EdgeInsets.symmetric(
-            horizontal: AppDimensions.md,
-            vertical: AppDimensions.sm,
+            horizontal: AppDimensions.sm,
+            vertical: 6,
           ),
           decoration: BoxDecoration(
-            color: notif.isRead
-                ? Colors.transparent
-                : AppColors.primary.withValues(alpha: 0.04),
-            borderRadius: BorderRadius.circular(AppDimensions.radiusSmall),
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Icon – smaller and more subtle
               Container(
-                margin: const EdgeInsets.only(top: 2),
-                padding: const EdgeInsets.all(8),
+                margin: const EdgeInsets.only(top: 1),
+                padding: const EdgeInsets.all(5),
                 decoration: BoxDecoration(
-                  color: notif.color.withValues(alpha: 0.12),
+                  color: notif.color.withValues(alpha: 0.10),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
-                  notif.icon,
-                  size: 18,
+                  icon,
+                  size: 14,
                   color: notif.color,
                 ),
               ),
-              const SizedBox(width: AppDimensions.md),
+              const SizedBox(width: AppDimensions.sm),
+              // Content – more compact
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -413,19 +442,21 @@ class _NotificationBellState extends State<NotificationBell> {
                         Expanded(
                           child: Text(
                             notif.title,
-                            style: AppTypography.bodyMedium.copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 14,
+                            style: AppTypography.bodySmall.copyWith(
+                              fontWeight: notif.isRead ? FontWeight.w400 : FontWeight.w600,
+                              fontSize: 13,
                               color: notif.isRead
                                   ? AppColors.textSecondary
                                   : AppColors.textPrimary,
                             ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         if (!notif.isRead)
                           Container(
-                            width: 8,
-                            height: 8,
+                            width: 6,
+                            height: 6,
                             margin: const EdgeInsets.only(left: 4),
                             decoration: const BoxDecoration(
                               color: AppColors.primary,
@@ -434,11 +465,11 @@ class _NotificationBellState extends State<NotificationBell> {
                           ),
                       ],
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 1),
                     Text(
                       notif.message,
-                      style: AppTypography.bodySmall.copyWith(
-                        fontSize: 13,
+                      style: AppTypography.caption.copyWith(
+                        fontSize: 12,
                         color: notif.isRead
                             ? AppColors.textMuted
                             : AppColors.textSecondary,
@@ -446,19 +477,19 @@ class _NotificationBellState extends State<NotificationBell> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Row(
                       children: [
                         Icon(
                           PhosphorIcons.clock,
-                          size: 12,
+                          size: 10,
                           color: AppColors.textMuted,
                         ),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 3),
                         Text(
                           formattedTime,
                           style: AppTypography.caption.copyWith(
-                            fontSize: 11,
+                            fontSize: 9,
                             color: AppColors.textMuted,
                           ),
                         ),
